@@ -15,7 +15,7 @@ Download the native macOS desktop app (macOS 11 or later, no terminal or Node.js
 2. Drag **minilearn** into **Applications**.
 3. Open **minilearn** from Applications.
 
-> **First-launch Gatekeeper note:** Because these open-source macOS releases are unsigned, macOS Gatekeeper may block the first launch. Control-click (or right-click) **minilearn** in Applications and choose **Open → Open**; on newer macOS versions, if macOS still blocks it after trying to open, go to **System Settings → Privacy & Security** and click **Open Anyway**. Later launches open normally.
+> **First-launch Gatekeeper note:** Because these open-source macOS releases are not notarized, macOS Gatekeeper blocks the first launch. Try to open **minilearn** once, then go to **System Settings → Privacy & Security** and click **Open Anyway**; older macOS versions also accept Control-click (or right-click) **minilearn** in Applications and **Open → Open**. If macOS instead says **minilearn is damaged**, it is rejecting an unsigned build rather than an incomplete download: download the current release again, or run `xattr -dr com.apple.quarantine /Applications/minilearn.app` once and open it. Later launches open normally.
 
 minilearn runs locally on your computer; no account or app subscription is required:
 

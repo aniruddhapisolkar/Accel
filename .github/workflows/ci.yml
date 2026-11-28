@@ -101,6 +101,19 @@ jobs:
         env:
           CI: "true"
         run: cargo tauri build --target x86_64-apple-darwin --bundles app
+      # The build leaves the app bundle unsigned, so macOS treats a downloaded
+      # copy as damaged and offers no Open Anyway. An ad-hoc signature makes it
+      # a normal unverified-developer app that the README's steps can open.
+      - name: Sign the macOS app bundles
+        if: steps.head_check.outputs.skip != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            app="src-tauri/target/$target/release/bundle/macos/minilearn.app"
+            codesign --force --sign - "$app"
+            codesign --verify --deep --strict "$app"
+          done
       - name: Package release assets
         if: steps.head_check.outputs.skip != 'true'
         shell: bash
