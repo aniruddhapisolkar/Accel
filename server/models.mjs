@@ -118,10 +118,41 @@ function requestHeaders(c, conversationId) {
   }
   return h;
 }
-async function request(
+// Providers fail transiently: short rate limits, overloaded upstreams, and
+// connections dropped mid-flight. Retrying the same request quietly is the
+// difference between one send and five. Cancellation still wins immediately.
+const RETRY_STATUS = new Set([408, 409, 425, 429, 500, 502, 503, 504, 522, 524, 529]);
+const ATTEMPTS = 3;
+
+function retryDelay(attempt, retryAfter) {
+  const suggested = Number(retryAfter);
+  if (Number.isFinite(suggested) && suggested > 0)
+    return Math.min(suggested * 1000, 15000);
+  return Math.min(600 * 2 ** attempt, 8000) + Math.floor(Math.random() * 300);
+}
+
+function pause(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const cancelled = new AppError('Generation cancelled.', 499);
+    if (signal?.aborted) return reject(cancelled);
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener?.('abort', abort);
+      resolve();
+    };
+    const abort = () => {
+      clearTimeout(timer);
+      reject(cancelled);
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener?.('abort', abort, { once: true });
+  });
+}
+
+async function requestOnce(
   c,
   endpoint,
-  { body, signal, conversationId, timeout = 120000 } = {},
+  { body, signal, conversationId, timeout },
 ) {
   let response;
   try {
@@ -137,33 +168,78 @@ async function request(
     });
   } catch (error) {
     if (signal?.aborted) throw new AppError('Generation cancelled.', 499);
-    throw new AppError(
-      error.name === 'TimeoutError'
+    const timedOut = error.name === 'TimeoutError';
+    const failure = new AppError(
+      timedOut
         ? 'The model did not respond in time.'
         : 'Could not reach the provider. Check the API URL, key, and network connection.',
       502,
     );
+    // A dropped connection is worth another try; a whole-request timeout is not.
+    failure.retryable = !timedOut;
+    throw failure;
   }
-  let result;
+  let text = '';
   try {
-    result = await response.json();
+    text = await response.text();
   } catch {
     if (signal?.aborted) throw new AppError('Generation cancelled.', 499);
-    throw new AppError(
+    const failure = new AppError(
       `The provider returned an unexpected response (${response.status}).`,
       502,
     );
+    failure.retryable = true;
+    throw failure;
   }
+  let result = null;
+  try {
+    result = JSON.parse(text);
+  } catch {
+    result = null;
+  }
+  const retryAfter = response.headers.get('retry-after');
   if (!response.ok) {
     let message = String(
-      result.error?.message ||
-        result.message ||
+      result?.error?.message ||
+        result?.message ||
         `Provider returned HTTP ${response.status}.`,
     );
     if (c.apiKey) message = message.split(c.apiKey).join('[redacted]');
-    throw new AppError(message.slice(0, 600), 502);
+    const failure = new AppError(message.slice(0, 600), 502);
+    failure.retryable = RETRY_STATUS.has(response.status);
+    failure.retryAfter = retryAfter;
+    throw failure;
+  }
+  if (!result) {
+    const failure = new AppError(
+      `The provider returned an unexpected response (${response.status}).`,
+      502,
+    );
+    failure.retryable = RETRY_STATUS.has(response.status);
+    failure.retryAfter = retryAfter;
+    throw failure;
   }
   return result;
+}
+
+async function request(
+  c,
+  endpoint,
+  { signal, timeout = 180000, attempts = ATTEMPTS, ...rest } = {},
+) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await requestOnce(c, endpoint, { ...rest, signal, timeout });
+    } catch (error) {
+      if (
+        !error?.retryable ||
+        attempt >= attempts - 1 ||
+        signal?.aborted
+      )
+        throw error;
+      await pause(retryDelay(attempt, error.retryAfter), signal);
+    }
+  }
 }
 export async function discoverModels(connection, signal) {
   let data;
@@ -205,11 +281,22 @@ export async function discoverModels(connection, signal) {
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
+// Which providers can receive a PDF as a native document. Everything else gets
+// the document's extracted text instead, so a selected file never makes a
+// whole request fail: OpenAI-compatible servers, gateways, and OpenCode accept
+// images but not PDF file parts.
+const NATIVE_PDF = new Set(['openai', 'anthropic', 'google']);
+export function acceptsNativePDF(c) {
+  return NATIVE_PDF.has(c.provider);
+}
+
 // Provider-neutral messages. Binary references are explicitly selected by the learner.
 function openAIContent(message) {
   if (!message.attachments?.length) return message.content;
   return [
-    { type: 'text', text: message.content },
+    ...(message.content.trim()
+      ? [{ type: 'text', text: message.content }]
+      : []),
     ...message.attachments.map((f) => {
       const data = `data:${f.mime};base64,${f.data}`;
       if (f.mime === 'application/pdf')
@@ -221,7 +308,9 @@ function openAIContent(message) {
 function anthropicContent(message) {
   if (!message.attachments?.length) return message.content;
   return [
-    { type: 'text', text: message.content },
+    ...(message.content.trim()
+      ? [{ type: 'text', text: message.content }]
+      : []),
     ...message.attachments.map((f) => ({
       type: f.mime === 'application/pdf' ? 'document' : 'image',
       source: { type: 'base64', media_type: f.mime, data: f.data },
@@ -240,7 +329,7 @@ function geminiContent(message) {
   };
 }
 
-export async function generate(
+async function generateOnce(
   connection,
   system,
   messages,
@@ -316,6 +405,25 @@ export async function generate(
       502,
     );
   return answer.trim();
+}
+
+const EMPTY_ANSWER = /^The model returned an empty response/;
+
+// Reasoning models occasionally spend their whole budget internally and answer
+// with nothing. Retrying once turns that one-off into a normal reply instead of
+// an error the learner has to notice and resend.
+export async function generate(connection, system, messages, options = {}) {
+  try {
+    return await generateOnce(connection, system, messages, options);
+  } catch (error) {
+    const retryable =
+      error instanceof AppError &&
+      EMPTY_ANSWER.test(error.message) &&
+      !options.test &&
+      !options.signal?.aborted;
+    if (!retryable) throw error;
+    return generateOnce(connection, system, messages, options);
+  }
 }
 
 export async function connect(storage, input, signal) {

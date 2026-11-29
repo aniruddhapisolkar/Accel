@@ -36,7 +36,7 @@ const PROVIDERS: [(&str, &str, &str); 6] = [
 
 const USER_AGENT_VALUE: &str = "minilearn/0.1.0";
 const DISCOVER_TIMEOUT_MS: u64 = 20_000;
-const GENERATE_TIMEOUT_MS: u64 = 120_000;
+const GENERATE_TIMEOUT_MS: u64 = 180_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -282,7 +282,36 @@ fn request_headers(c: &Connection, conversation_id: Option<&str>) -> AppResult<H
     Ok(headers)
 }
 
-async fn request(
+// Providers fail transiently: short rate limits, overloaded upstreams, and
+// connections dropped mid-flight. Retrying the same request quietly is the
+// difference between one send and five. Cancellation still wins immediately.
+const RETRY_STATUS: [u16; 11] = [408, 409, 425, 429, 500, 502, 503, 504, 522, 524, 529];
+const REQUEST_ATTEMPTS: usize = 3;
+
+/// A failed attempt either ends the request or is worth trying again.
+enum AttemptError {
+    Fatal(AppError),
+    Transient {
+        error: AppError,
+        retry_after: Option<u64>,
+    },
+}
+
+fn retry_delay(attempt: usize, retry_after: Option<u64>) -> Duration {
+    if let Some(seconds) = retry_after.filter(|value| *value > 0) {
+        return Duration::from_millis(seconds.saturating_mul(1000).min(15_000));
+    }
+    let base = 600u64
+        .saturating_mul(1u64 << attempt.min(4))
+        .min(8_000);
+    let jitter = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| u64::from(value.subsec_nanos() % 300))
+        .unwrap_or(0);
+    Duration::from_millis(base + jitter)
+}
+
+async fn request_once(
     client: &reqwest::Client,
     c: &Connection,
     endpoint: &str,
@@ -290,13 +319,13 @@ async fn request(
     conversation_id: Option<&str>,
     timeout_ms: u64,
     cancel: &CancellationToken,
-) -> AppResult<Value> {
+) -> Result<Value, AttemptError> {
     if cancel.is_cancelled() {
-        return Err(AppError::cancelled());
+        return Err(AttemptError::Fatal(AppError::cancelled()));
     }
 
     let url = format!("{}{}", c.base_url, endpoint);
-    let headers = request_headers(c, conversation_id)?;
+    let headers = request_headers(c, conversation_id).map_err(AttemptError::Fatal)?;
     let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
     let mut req = match body {
         Some(payload) => client.post(&url).headers(headers).json(payload),
@@ -306,46 +335,63 @@ async fn request(
 
     let response = tokio::select! {
         biased;
-        _ = cancel.cancelled() => return Err(AppError::cancelled()),
+        _ = cancel.cancelled() => return Err(AttemptError::Fatal(AppError::cancelled())),
         _ = tokio::time::sleep_until(deadline) => {
-            return Err(AppError::bad_gateway("The model did not respond in time."));
+            return Err(AttemptError::Fatal(AppError::bad_gateway("The model did not respond in time.")));
         }
         res = req.send() => match res {
             Ok(r) => r,
             Err(err) => {
                 if cancel.is_cancelled() {
-                    return Err(AppError::cancelled());
+                    return Err(AttemptError::Fatal(AppError::cancelled()));
                 }
                 if err.is_timeout() {
-                    return Err(AppError::bad_gateway("The model did not respond in time."));
+                    return Err(AttemptError::Fatal(AppError::bad_gateway("The model did not respond in time.")));
                 }
-                return Err(AppError::bad_gateway(
-                    "Could not reach the provider. Check the API URL, key, and network connection.",
-                ));
+                // A dropped connection is worth another try.
+                return Err(AttemptError::Transient {
+                    error: AppError::bad_gateway(
+                        "Could not reach the provider. Check the API URL, key, and network connection.",
+                    ),
+                    retry_after: None,
+                });
             }
         }
     };
 
     let status = response.status();
+    let retry_after = response
+        .headers()
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok());
+    let retryable_status = RETRY_STATUS.contains(&status.as_u16());
+    let unexpected = || {
+        AppError::bad_gateway(format!(
+            "The provider returned an unexpected response ({}).",
+            status.as_u16()
+        ))
+    };
+
     let bytes = tokio::select! {
         biased;
-        _ = cancel.cancelled() => return Err(AppError::cancelled()),
+        _ = cancel.cancelled() => return Err(AttemptError::Fatal(AppError::cancelled())),
         _ = tokio::time::sleep_until(deadline) => {
-            return Err(AppError::bad_gateway("The model did not respond in time."));
+            return Err(AttemptError::Fatal(AppError::bad_gateway("The model did not respond in time.")));
         }
         res = response.bytes() => match res {
             Ok(b) => b,
             Err(err) => {
                 if cancel.is_cancelled() {
-                    return Err(AppError::cancelled());
+                    return Err(AttemptError::Fatal(AppError::cancelled()));
                 }
                 if err.is_timeout() {
-                    return Err(AppError::bad_gateway("The model did not respond in time."));
+                    return Err(AttemptError::Fatal(AppError::bad_gateway("The model did not respond in time.")));
                 }
-                return Err(AppError::bad_gateway(format!(
-                    "The provider returned an unexpected response ({}).",
-                    status.as_u16()
-                )));
+                return Err(AttemptError::Transient {
+                    error: unexpected(),
+                    retry_after,
+                });
             }
         }
     };
@@ -354,12 +400,17 @@ async fn request(
         Ok(v) => v,
         Err(_) => {
             if cancel.is_cancelled() {
-                return Err(AppError::cancelled());
+                return Err(AttemptError::Fatal(AppError::cancelled()));
             }
-            return Err(AppError::bad_gateway(format!(
-                "The provider returned an unexpected response ({}).",
-                status.as_u16()
-            )));
+            let error = unexpected();
+            return Err(if retryable_status {
+                AttemptError::Transient {
+                    error,
+                    retry_after,
+                }
+            } else {
+                AttemptError::Fatal(error)
+            });
         }
     };
 
@@ -381,10 +432,61 @@ async fn request(
             message = message.replace(&c.api_key, "[redacted]");
         }
         let truncated: String = message.chars().take(600).collect();
-        return Err(AppError::bad_gateway(truncated));
+        let error = AppError::bad_gateway(truncated);
+        return Err(if retryable_status {
+            AttemptError::Transient {
+                error,
+                retry_after,
+            }
+        } else {
+            AttemptError::Fatal(error)
+        });
     }
 
     Ok(result)
+}
+
+async fn request(
+    client: &reqwest::Client,
+    c: &Connection,
+    endpoint: &str,
+    body: Option<&Value>,
+    conversation_id: Option<&str>,
+    timeout_ms: u64,
+    cancel: &CancellationToken,
+) -> AppResult<Value> {
+    let mut attempt = 0usize;
+    loop {
+        match request_once(
+            client,
+            c,
+            endpoint,
+            body,
+            conversation_id,
+            timeout_ms,
+            cancel,
+        )
+        .await
+        {
+            Ok(value) => return Ok(value),
+            Err(AttemptError::Fatal(error)) => return Err(error),
+            Err(AttemptError::Transient {
+                error,
+                retry_after,
+            }) => {
+                if attempt + 1 >= REQUEST_ATTEMPTS {
+                    return Err(error);
+                }
+                let delay = retry_delay(attempt, retry_after);
+                attempt += 1;
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return Err(AppError::cancelled()),
+                    _ = tokio::time::sleep(delay) => {}
+                }
+            }
+        }
+    }
 }
 
 pub async fn discover_models(
@@ -489,11 +591,22 @@ pub async fn discover_models(
     Ok(models)
 }
 
+/// Which providers can receive a PDF as a native document. Everything else gets
+/// the document's extracted text instead, so a selected file never makes a
+/// whole request fail: OpenAI-compatible servers, gateways, and OpenCode accept
+/// images but not PDF file parts.
+pub fn accepts_native_pdf(c: &Connection) -> bool {
+    matches!(c.provider.as_str(), "openai" | "anthropic" | "google")
+}
+
 fn openai_content(message: &ChatMessage) -> Value {
     if message.attachments.is_empty() {
         return Value::String(message.content.clone());
     }
-    let mut parts = vec![json!({ "type": "text", "text": message.content })];
+    let mut parts = Vec::new();
+    if !message.content.trim().is_empty() {
+        parts.push(json!({ "type": "text", "text": message.content }));
+    }
     for f in &message.attachments {
         let data = format!("data:{};base64,{}", f.mime, f.data);
         if f.mime == "application/pdf" {
@@ -515,7 +628,10 @@ fn anthropic_content(message: &ChatMessage) -> Value {
     if message.attachments.is_empty() {
         return Value::String(message.content.clone());
     }
-    let mut parts = vec![json!({ "type": "text", "text": message.content })];
+    let mut parts = Vec::new();
+    if !message.content.trim().is_empty() {
+        parts.push(json!({ "type": "text", "text": message.content }));
+    }
     for f in &message.attachments {
         let block_type = if f.mime == "application/pdf" {
             "document"
@@ -588,7 +704,7 @@ fn is_truthy(v: Option<&Value>) -> bool {
     }
 }
 
-pub async fn generate(
+async fn generate_once(
     client: &reqwest::Client,
     connection: &Connection,
     system: &str,
@@ -720,6 +836,50 @@ pub async fn generate(
         None => Err(AppError::bad_gateway(
             "The model returned an empty response. Check that the selected model supports text generation.",
         )),
+    }
+}
+
+const EMPTY_ANSWER: &str = "The model returned an empty response";
+
+/// Reasoning models occasionally spend their whole budget internally and answer
+/// with nothing. Retrying once turns that one-off into a normal reply instead of
+/// an error the learner has to notice and resend.
+pub async fn generate(
+    client: &reqwest::Client,
+    connection: &Connection,
+    system: &str,
+    messages: &[ChatMessage],
+    test: bool,
+    conversation_id: Option<&str>,
+    cancel: &CancellationToken,
+) -> AppResult<String> {
+    match generate_once(
+        client,
+        connection,
+        system,
+        messages,
+        test,
+        conversation_id,
+        cancel,
+    )
+    .await
+    {
+        Ok(answer) => Ok(answer),
+        Err(error)
+            if !test && !cancel.is_cancelled() && error.message.starts_with(EMPTY_ANSWER) =>
+        {
+            generate_once(
+                client,
+                connection,
+                system,
+                messages,
+                test,
+                conversation_id,
+                cancel,
+            )
+            .await
+        }
+        Err(error) => Err(error),
     }
 }
 

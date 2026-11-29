@@ -1,5 +1,6 @@
 pub mod error;
 pub mod models;
+pub mod pdf;
 pub mod search;
 pub mod server;
 pub mod storage;
