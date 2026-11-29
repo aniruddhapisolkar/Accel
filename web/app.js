@@ -298,9 +298,24 @@ async function api(path, { method = 'GET', data, signal } = {}) {
     cache: 'no-store',
   });
   const value = await res.json().catch(() => ({}));
-  if (!res.ok)
-    throw new Error(value.error || `Request failed (${res.status}).`);
+  if (!res.ok) {
+    const error = new Error(value.error || `Request failed (${res.status}).`);
+    error.status = res.status;
+    throw error;
+  }
   return value;
+}
+// 409 means another generation is still winding down and nothing ran, so one
+// quiet retry is safe and saves the learner from resending by hand.
+async function post(path, { data, signal } = {}) {
+  try {
+    return await api(path, { method: 'POST', data, signal });
+  } catch (error) {
+    if (error.status !== 409 || signal?.aborted) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    if (signal?.aborted) throw error;
+    return api(path, { method: 'POST', data, signal });
+  }
 }
 let toastTimer;
 function toast(message, failure = false) {
@@ -317,7 +332,26 @@ function errorMessage(error) {
 }
 function modelPill() {
   const c = activeModel();
-  return `<div class="model-control"><button class="model-pill" data-action="model-picker" title="${c ? e(c.model) : 'Select a model'}" aria-label="Select model"><span class="truncate">${c ? e(c.model) : '—'}</span><span class="model-caret">▾</span></button></div>`;
+  return `<div class="model-control"><button class="model-pill" data-action="model-picker" title="${c ? e(c.model) : 'Select a model'}" aria-label="Select model"><span class="truncate">${c ? e(c.model) : 'Select model'}</span><span class="model-caret">▾</span></button></div>`;
+}
+const nativeDocuments = (c) =>
+  Boolean(c) && ['openai', 'anthropic', 'google'].includes(c.provider);
+// The selected files are always visible above the composer, so nobody has to
+// remember what a session is carrying.
+function sourceChips() {
+  if (!state.selectedMaterials.length) return '';
+  const names = state.selectedMaterials
+    .map((id) => state.project?.materials.find((m) => m.id === id)?.name)
+    .filter(Boolean);
+  if (!names.length) return '';
+  return `<div class="dock-sources">${names
+    .map(
+      (name) =>
+        `<span class="source-chip" title="${e(name)}">${icon('file')}${e(name.length > 26 ? `${name.slice(0, 25)}…` : name)}</span>`,
+    )
+    .join(
+      '',
+    )}<button type="button" class="source-link" data-action="choose-materials">Change</button><button type="button" class="source-link" data-action="clear-sources">Clear</button></div>`;
 }
 function empty(iconName, title, body, actions = '') {
   return `<div class="empty"><div class="empty-icon">${icon(iconName)}</div><h2>${e(title)}</h2><p>${e(body)}</p>${actions ? `<div class="row wrap" style="justify-content:center">${actions}</div>` : ''}</div>`;
@@ -573,7 +607,7 @@ function sessionRows() {
       });
       if (q && !rows.length && !matches(m.title)) return '';
       const folded = state.folded.has(m.id) && !q;
-      return `<div class="session-folder"><button class="session-folder-row" data-action="fold-module" data-id="${e(m.id)}" aria-expanded="${!folded}">${icon(folded ? 'right' : 'down')}${icon('folder')}<span class="grow">${e(m.title)}</span></button>${folded ? '' : `<div class="session-folder-children">${rows.join('')}</div>`}</div>`;
+      return `<div class="session-folder"><button class="session-folder-row" data-action="fold-module" data-id="${e(m.id)}" aria-expanded="${!folded}">${icon(folded ? 'right' : 'down')}${icon('folder')}<span class="grow truncate">${e(m.title)}</span></button>${folded ? '' : `<div class="session-folder-children">${rows.join('')}</div>`}</div>`;
     })
     .join('');
   const archived = p.sessions.filter(
@@ -593,9 +627,24 @@ function sessionRows() {
       : '')
   );
 }
+function projectNav() {
+  const home = ['overview', 'graph', 'draft'].includes(state.view);
+  const rows = [
+    ['graph', 'graph', 'Knowledge map', home],
+    ['curriculum', 'book', 'Curriculum', state.view === 'curriculum'],
+    ['materials', 'file', 'Materials', state.view === 'materials'],
+    ['data', 'data', 'Data & export', state.view === 'data'],
+  ];
+  return `<nav class="project-nav" aria-label="Project pages">${rows
+    .map(
+      ([view, name, label, active]) =>
+        `<button class="project-nav-row ${active ? 'active' : ''}" data-action="go" data-view="${view}" aria-current="${active ? 'page' : 'false'}">${icon(name)}<span class="grow">${label}</span></button>`,
+    )
+    .join('')}</nav>`;
+}
 function renderSidebar() {
   const p = state.project;
-  return `<aside class="sidebar"><div class="side-top between">${brand()}${ib('panel', 'toggle-sidebar', 'Collapse sidebar')}</div><div class="sidebar-doors"><button class="sidebar-door" data-action="draft" data-mode="learn">${icon('plus')} Teaching</button><button class="sidebar-door" data-action="draft" data-mode="practice">${icon('dumbbell')} Practice</button></div><div class="workspace-picker"><button class="workspace-project" data-action="projects">${icon('folder')}<span class="grow truncate">${e(p?.name || 'Projects')}</span>${icon('down')}</button>${ib('folderPlus', 'new-project', 'New project')}</div><div class="session-search-row"><span class="caps">Sessions</span><div class="session-search-box">${icon('search')}<input id="session-search" aria-label="Search sessions" placeholder="Search…" value="${e(state.sidebarQuery)}"></div>${p ? ib('plus', 'add-module', 'Add module') : ''}</div><div class="session-filter" role="group" aria-label="Filter sessions">${[
+  return `<aside class="sidebar"><div class="side-top between">${brand()}${ib('panel', 'toggle-sidebar', 'Collapse sidebar')}</div><div class="sidebar-doors"><button class="sidebar-door" data-action="draft" data-mode="learn">${icon('plus')} Teaching</button><button class="sidebar-door" data-action="draft" data-mode="practice">${icon('dumbbell')} Practice</button></div><div class="workspace-picker"><button class="workspace-project" data-action="projects">${icon('folder')}<span class="grow truncate">${e(p?.name || 'Projects')}</span>${icon('down')}</button><button class="workspace-new" data-action="new-project" title="New project" aria-label="New project">${icon('folderPlus')}<span>New</span></button></div><div class="session-search-row"><span class="caps">Sessions</span><div class="session-search-box">${icon('search')}<input id="session-search" aria-label="Search sessions" placeholder="Search…" value="${e(state.sidebarQuery)}"></div>${p ? ib('plus', 'add-module', 'Add module') : ''}</div><div class="session-filter" role="group" aria-label="Filter sessions">${[
     ['learn', 'Teaching'],
     ['practice', 'Practice'],
     ['all', 'All'],
@@ -606,12 +655,13 @@ function renderSidebar() {
     )
     .join(
       '',
-    )}</div><div class="session-list" id="sidebar-rows">${sessionRows()}</div><div class="sidebar-footer">${p ? `<div class="project-tools"><span class="caps">Project</span><div class="row">${ib('graph', 'go', 'Knowledge graph', { 'data-view': 'graph' })}${ib('book', 'go', 'Curriculum', { 'data-view': 'curriculum' })}${ib('file', 'go', 'Study materials', { 'data-view': 'materials' })}${ib('data', 'go', 'Data & export', { 'data-view': 'data' })}</div></div>` : ''}<button class="sidebar-door sidebar-settings" data-action="models">${icon('settings')} Settings</button></div></aside>`;
+    )}</div><div class="session-list" id="sidebar-rows">${sessionRows()}</div><div class="sidebar-footer">${p ? projectNav() : ''}<button class="sidebar-door sidebar-settings" data-action="models">${icon('settings')} Settings</button></div></aside>`;
 }
 function topbar() {
+  const lesson = state.view === 'lesson' ? selectedLesson() : null;
   const title =
     state.view === 'lesson'
-      ? selectedLesson()?.title
+      ? lesson?.title
       : {
           overview: state.project.name,
           curriculum: 'Curriculum',
@@ -620,7 +670,7 @@ function topbar() {
           graph: 'Knowledge map',
           data: 'Data & export',
         }[state.view];
-  return `<header class="topbar">${state.collapsed ? ib('panel', 'toggle-sidebar', 'Open sidebar') : ''}<h1 class="window-title grow truncate" title="${e(title || '')}">${e(title || '')}</h1>${state.view === 'lesson' ? `<button class="plan-toggle ${state.planVisible ? 'active' : ''}" data-action="toggle-plan">${icon('graph')} Plan</button><span class="mode-indicator"><span class="mode-ring"></span>${state.mode === 'learn' ? 'Teaching' : 'Practice'}</span>${ib('more', 'session-options', 'Session options')}` : ib('close', 'go', 'Back to knowledge graph', { 'data-view': 'overview' })}</header>`;
+  return `<header class="topbar">${state.collapsed ? ib('panel', 'toggle-sidebar', 'Open sidebar') : ''}<div class="window-heading grow">${lesson?.moduleTitle ? `<span class="window-kicker truncate">${e(lesson.moduleTitle)}</span>` : ''}<h1 class="window-title truncate" title="${e(title || '')}">${e(title || '')}</h1></div>${state.view === 'lesson' ? `<button class="plan-toggle ${state.planVisible ? 'active' : ''}" data-action="toggle-plan">${icon('graph')} Plan</button><span class="mode-indicator"><span class="mode-ring"></span>${state.mode === 'learn' ? 'Teaching' : 'Practice'}</span>${ib('more', 'session-options', 'Session options')}` : `<button class="topbar-back" data-action="go" data-view="overview">${icon('back')} Back</button>`}</header>`;
 }
 function renderOverview() {
   const p = state.project,
@@ -630,7 +680,7 @@ function renderOverview() {
   return `<main class="page narrow"><div class="page-head"><span class="caps">Learning project</span><h1 style="margin-top:9px">${e(p.name)}</h1><p>${all.length ? 'Your curriculum, materials, and learning history.' : 'Build the curriculum the way you want to learn it.'}</p></div>${all.length ? `<div class="overview-progress"><div class="progress-track" aria-label="${complete} of ${all.length} lessons complete"><div style="width:${(complete / all.length) * 100}%"></div></div><span class="small muted">${complete} / ${all.length} complete</span></div><div class="row wrap">${next ? button('Continue learning', 'lesson', { style: 'primary', i: 'arrow', data: { 'data-id': next.id } }) : ''}${button('Edit curriculum', 'go', { i: 'edit', data: { 'data-view': 'curriculum' } })}</div><div class="section"><div class="section-heading between"><h2>Curriculum</h2>${button('Plan with AI', 'go', { style: 'ghost', i: 'spark', data: { 'data-view': 'planner' } })}</div>${p.curriculum.map((m) => `<div class="overview-module"><h3>${e(m.title)}</h3>${m.lessons.length ? m.lessons.map((l) => `<button class="overview-lesson" data-action="lesson" data-id="${e(l.id)}">${statusDot(p.progress[l.id])}<span class="grow">${e(l.title)}</span>${icon('right')}</button>`).join('') : '<span class="small muted">No lessons yet.</span>'}</div>`).join('')}</div>` : empty('book', 'Make a plan', 'Paste a syllabus, talk through a plan with AI, or start with an empty module.', button('Build curriculum', 'go', { style: 'primary', i: 'plus', data: { 'data-view': 'curriculum' } }) + button('Plan with AI', 'go', { i: 'spark', data: { 'data-view': 'planner' } }))}</main>`;
 }
 function modeSwitch(mode, action = 'home-mode') {
-  return `<div class="dock-mode-switch" role="group" aria-label="Learning mode"><button class="${mode === 'learn' ? 'active' : ''}" data-action="${action}" data-mode="learn">Teach</button><button class="${mode === 'practice' ? 'active' : ''}" data-action="${action}" data-mode="practice">${icon('dumbbell')} Practice</button></div>`;
+  return `<div class="dock-mode-switch" role="group" aria-label="Learning mode"><button class="${mode === 'learn' ? 'active' : ''}" data-action="${action}" data-mode="learn">${icon('book')} Teaching</button><button class="${mode === 'practice' ? 'active' : ''}" data-action="${action}" data-mode="practice">${icon('dumbbell')} Practice</button></div>`;
 }
 function dockSetup() {
   return activeModel()
@@ -652,7 +702,7 @@ function homeDock(switchMode = true) {
           { style: 'pick-nodes', i: 'dumbbell' },
         )
       : '';
-  return `<div class="home-dock"><div class="dock-inner"><div class="dock-actions">${pick}${dockSetup()}</div><form id="home-form" class="opening-composer" data-drop-composer><textarea name="topic" aria-label="${practice ? 'What do you want to practice?' : 'What do you want to learn?'}" placeholder="${practice ? 'What do you want to practice?' : 'What do you want to learn?'}" rows="1">${e(state.homeDraft)}</textarea>${ib('paperclip', 'choose-materials', 'Attach files', {}, 'composer-attach')}<button type="submit" class="send-square" aria-label="Start session" ${!state.homeDraft.trim() && !state.practiceNodes.length ? 'disabled' : ''}>${icon('enter')}</button></form><div class="dock-stats">${switchMode ? modeSwitch(state.homeMode) : ''}<span class="spacer"></span>${state.selectedMaterials.length ? `<span class="dock-source-count">${state.selectedMaterials.length} sources</span>` : ''}${webSearchToggle()}${modelPill()}</div></div></div>`;
+  return `<div class="home-dock"><div class="dock-inner">${sourceChips()}<div class="dock-actions">${pick}${dockSetup()}</div><form id="home-form" class="opening-composer" data-drop-composer><textarea name="topic" aria-label="${practice ? 'What do you want to practice?' : 'What do you want to learn?'}" placeholder="${practice ? 'What do you want to practice?' : 'What do you want to learn?'}" rows="1">${e(state.homeDraft)}</textarea>${ib('paperclip', 'choose-materials', 'Attach files', {}, 'composer-attach')}<button type="submit" class="send-square" aria-label="Start session" ${!state.homeDraft.trim() && !state.practiceNodes.length ? 'disabled' : ''}>${icon('enter')}</button></form><div class="dock-stats">${switchMode ? modeSwitch(state.homeMode) : ''}<span class="spacer"></span>${webSearchToggle()}${modelPill()}</div></div></div>`;
 }
 const emptyGraphProject = { curriculum: [], graph: { nodes: [], edges: [] } };
 function renderHome() {
@@ -664,7 +714,7 @@ function renderDraft() {
 }
 function renderCurriculum() {
   const p = state.project;
-  return `<main class="page"><div class="page-head"><h1>Curriculum</h1><p>Your plan is always yours to edit. Add, move, or refine any lesson.</p><div class="row wrap" style="margin-top:18px">${button('Add module', 'add-module', { style: 'primary', i: 'plus' })}${button('Paste outline', 'paste-outline', { i: 'file' })}${button('Plan with AI', 'go', { i: 'spark', data: { 'data-view': 'planner' } })}</div></div>${p.curriculum.length ? p.curriculum.map((m, i) => `<section class="module-card"><div class="module-card-header"><span class="module-number">${String(i + 1).padStart(2, '0')}</span><div class="grow"><h3>${e(m.title)}</h3>${m.description ? `<div class="module-desc">${e(m.description)}</div>` : ''}</div><div class="controls">${i > 0 ? ib('up', 'move-module', 'Move module up', { 'data-id': m.id, 'data-direction': '-1' }) : ''}${i < p.curriculum.length - 1 ? ib('down', 'move-module', 'Move module down', { 'data-id': m.id, 'data-direction': '1' }) : ''}${ib('edit', 'edit-module', 'Edit module', { 'data-id': m.id })}${ib('trash', 'delete-module', 'Delete module', { 'data-id': m.id }, 'danger')}</div></div><div class="module-lessons">${m.lessons.map((l, j) => `<div class="edit-lesson">${statusDot(p.progress[l.id])}<div class="grow"><div class="title">${e(l.title)}</div>${l.description ? `<small>${e(l.description)}</small>` : ''}</div><div class="controls">${ib('plus', 'add-lesson', 'Insert lesson after this one', { 'data-module': m.id, 'data-after': l.id })}${j > 0 ? ib('up', 'move-lesson', 'Move lesson up', { 'data-module': m.id, 'data-id': l.id, 'data-direction': '-1' }) : ''}${j < m.lessons.length - 1 ? ib('down', 'move-lesson', 'Move lesson down', { 'data-module': m.id, 'data-id': l.id, 'data-direction': '1' }) : ''}${ib('edit', 'edit-lesson', 'Edit or move lesson', { 'data-module': m.id, 'data-id': l.id })}${ib('trash', 'delete-lesson', 'Delete lesson', { 'data-module': m.id, 'data-id': l.id }, 'danger')}</div></div>`).join('')}<button class="add-inline" data-action="add-lesson" data-module="${e(m.id)}">${icon('plus')} Add lesson</button></div></section>`).join('') : empty('book', 'Start from scratch', 'You can build the outline manually or turn your own text into a curriculum.', button('Add module', 'add-module', { style: 'primary', i: 'plus' }) + button('Paste outline', 'paste-outline', { i: 'file' }))}</main>`;
+  return `<main class="page"><div class="page-head"><h1>Curriculum</h1><p>Your plan is always yours to edit. Add, move, or refine any lesson.</p><div class="row wrap" style="margin-top:18px">${button('Add module', 'add-module', { style: 'primary', i: 'plus' })}${button('Paste outline', 'paste-outline', { i: 'file' })}${button('Plan with AI', 'go', { i: 'spark', data: { 'data-view': 'planner' } })}</div></div>${p.curriculum.length ? p.curriculum.map((m, i) => `<section class="module-card"><div class="module-card-header"><span class="module-number">${String(i + 1).padStart(2, '0')}</span><div class="grow"><h3>${e(m.title)}</h3>${m.description ? `<div class="module-desc">${e(m.description)}</div>` : ''}</div><div class="controls">${i > 0 ? ib('up', 'move-module', 'Move module up', { 'data-id': m.id, 'data-direction': '-1' }) : ''}${i < p.curriculum.length - 1 ? ib('down', 'move-module', 'Move module down', { 'data-id': m.id, 'data-direction': '1' }) : ''}${ib('edit', 'edit-module', 'Edit module', { 'data-id': m.id })}${ib('trash', 'delete-module', 'Delete module', { 'data-id': m.id }, 'danger')}</div></div><div class="module-lessons">${m.lessons.map((l, j) => `<div class="edit-lesson">${statusDot(p.progress[l.id])}<div class="grow"><div class="title">${e(l.title)}</div>${l.description ? `<small>${e(l.description)}</small>` : ''}</div><div class="controls">${ib('plus', 'add-lesson', 'Insert lesson after this one', { 'data-module': m.id, 'data-after': l.id })}${j > 0 ? ib('up', 'move-lesson', 'Move lesson up', { 'data-module': m.id, 'data-id': l.id, 'data-direction': '-1' }) : ''}${j < m.lessons.length - 1 ? ib('down', 'move-lesson', 'Move lesson down', { 'data-module': m.id, 'data-id': l.id, 'data-direction': '1' }) : ''}${ib('edit', 'edit-lesson', 'Edit or move lesson', { 'data-module': m.id, 'data-id': l.id })}${ib('trash', 'delete-lesson', 'Delete lesson', { 'data-module': m.id, 'data-id': l.id }, 'danger')}</div></div>`).join('')}<button class="add-inline" data-action="add-lesson" data-module="${e(m.id)}">${icon('plus')} Add lesson</button></div></section>`).join('') : empty('book', 'Start from scratch', 'Add a module, paste an outline, or plan the curriculum with AI.')}</main>`;
 }
 function safeSourceURL(value) {
   try {
@@ -778,14 +828,14 @@ function renderPlanPanel() {
 }
 function answerDock(working) {
   const question = activeQuestion();
-  const footer = `<div class="dock-stats"><span class="dock-source-count">${state.selectedMaterials.length ? `${state.selectedMaterials.length} sources` : ''}</span><span class="spacer"></span>${webSearchToggle()}${modelPill()}</div>`;
+  const footer = `<div class="dock-stats"><span class="spacer"></span>${webSearchToggle()}${modelPill()}</div>`;
   if (!question)
-    return `<div class="session-dock"><div class="dock-inner"><div class="dock-actions">${dockSetup()}</div><form id="lesson-form" class="opening-composer" data-drop-composer><textarea name="message" id="lesson-message" aria-label="Your message" placeholder="${state.session?.messages.length ? 'Ask a question or explain your thinking…' : state.mode === 'learn' ? 'What do you want to learn?' : 'What do you want to practice?'}" rows="1" ${working ? 'disabled' : ''}>${e(state.draft)}</textarea>${ib('paperclip', 'choose-materials', 'Attach files', {}, 'composer-attach')}${working ? `<button type="button" class="send-square stop-square" data-action="stop" aria-label="Stop">${icon('stop')}</button>` : `<button class="send-square" type="submit" aria-label="Submit message" ${!state.draft.trim() ? 'disabled' : ''}>${icon('enter')}</button>`}</form>${footer}</div></div>`;
+    return `<div class="session-dock"><div class="dock-inner">${sourceChips()}<div class="dock-actions">${dockSetup()}</div><form id="lesson-form" class="opening-composer" data-drop-composer><textarea name="message" id="lesson-message" aria-label="Your message" placeholder="${state.session?.messages.length ? 'Ask a question or explain your thinking…' : state.mode === 'learn' ? 'What do you want to learn?' : 'What do you want to practice?'}" rows="1" ${working ? 'disabled' : ''}>${e(state.draft)}</textarea>${ib('paperclip', 'choose-materials', 'Attach files', {}, 'composer-attach')}${working ? `<button type="button" class="send-square stop-square" data-action="stop" aria-label="Stop">${icon('stop')}</button>` : `<button class="send-square" type="submit" aria-label="Submit message" ${!state.draft.trim() ? 'disabled' : ''}>${icon('enter')}</button>`}</form>${footer}</div></div>`;
   const hasChoices = question.options.length > 0;
   const options = hasChoices
     ? `<div class="quiz-options">${question.options.map((option, i) => `<label class="quiz-option ${state.answerChoice === String(i) ? 'selected' : ''}"><input type="radio" name="choice" value="${i}" ${state.answerChoice === String(i) ? 'checked' : ''} ${working ? 'disabled' : ''}><span class="markdown">${markdown(option)}</span></label>`).join('')}<label class="quiz-option unknown ${state.answerChoice === 'unknown' ? 'selected' : ''}"><input type="radio" name="choice" value="unknown" ${state.answerChoice === 'unknown' ? 'checked' : ''} ${working ? 'disabled' : ''}><span>I don't know</span></label></div>`
     : '';
-  return `<div class="session-dock question-dock-wrap"><div class="dock-inner"><div class="dock-actions">${dockSetup()}</div><form id="lesson-form" class="question-dock" data-drop-composer><section class="question-body"><div class="caps question-kind">${questionLabel(question.kind)}</div><div class="markdown question-prompt">${markdown(question.prompt)}</div>${options}</section><div class="confidence-row"><label class="caps" for="confidence">Confidence</label><input id="confidence" name="confidence" type="range" min="0" max="100" value="${state.confidence}" style="--confidence:${state.confidence}%" ${working ? 'disabled' : ''}><output id="confidence-value">${state.confidence}%</output></div><div class="thinking-wrap"><label class="caps" for="lesson-message">Your thinking</label><textarea id="lesson-message" name="message" aria-label="Your message" placeholder="${hasChoices ? 'Why this answer? Whatever comes to mind.' : 'Work through your answer. Whatever comes to mind.'}" ${working ? 'disabled' : ''}>${e(state.draft)}</textarea><div class="thinking-footer"><span class="small muted">↵ submits · ⇧↵ newline</span><span class="spacer"></span>${ib('paperclip', 'choose-materials', 'Attach files', {}, 'composer-attach')}${working ? button('Stop', 'stop', { i: 'stop', style: 'danger' }) : `<button class="button primary submit-answer" type="submit" ${!state.draft.trim() && !state.answerChoice ? 'disabled' : ''}>Submit answer</button>`}</div></div></form>${footer}</div></div>`;
+  return `<div class="session-dock question-dock-wrap"><div class="dock-inner">${sourceChips()}<div class="dock-actions">${dockSetup()}</div><form id="lesson-form" class="question-dock" data-drop-composer><section class="question-body"><div class="caps question-kind">${questionLabel(question.kind)}</div><div class="markdown question-prompt">${markdown(question.prompt)}</div>${options}</section><div class="confidence-row"><label class="caps" for="confidence">Confidence</label><input id="confidence" name="confidence" type="range" min="0" max="100" value="${state.confidence}" style="--confidence:${state.confidence}%" ${working ? 'disabled' : ''}><output id="confidence-value">${state.confidence}%</output></div><div class="thinking-wrap"><label class="caps" for="lesson-message">Your thinking</label><textarea id="lesson-message" name="message" aria-label="Your message" placeholder="${hasChoices ? 'Why this answer? Whatever comes to mind.' : 'Work through your answer. Whatever comes to mind.'}" ${working ? 'disabled' : ''}>${e(state.draft)}</textarea><div class="thinking-footer"><span class="small muted">↵ submits · ⇧↵ newline</span><span class="spacer"></span>${ib('paperclip', 'choose-materials', 'Attach files', {}, 'composer-attach')}${working ? button('Stop', 'stop', { i: 'stop', style: 'danger' }) : `<button class="button primary submit-answer" type="submit" ${!state.draft.trim() && !state.answerChoice ? 'disabled' : ''}>Submit answer</button>`}</div></div></form>${footer}</div></div>`;
 }
 function renderLesson() {
   const l = selectedLesson();
@@ -1318,7 +1368,10 @@ async function startLessonSession(lessonId, mode, message, materialIds = []) {
   await turn(message);
 }
 async function startTopic(raw) {
-  if (state.busy) return;
+  if (state.busy) {
+    toast('Still working on the last reply. Wait for it or press Stop.', true);
+    return;
+  }
   const chosen =
     state.project?.graph.nodes.filter((n) =>
       state.practiceNodes.includes(n.id),
@@ -1439,9 +1492,17 @@ function chooseMaterials() {
     projectDialog();
     return;
   }
+  const model = activeModel();
+  const hint = model
+    ? `<p class="source-hint">${icon('info')} ${
+        nativeDocuments(model)
+          ? 'This model receives PDFs and images directly.'
+          : 'This model receives images directly and PDFs as extracted text.'
+      }</p>`
+    : '';
   showDialog(
     'Session sources',
-    `<p class="small muted">Select files the tutor should receive with your messages. Only selected files are sent to your AI provider.</p>${p.materials.length ? p.materials.map((m) => `<label class="check"><input type="checkbox" name="source" value="${e(m.id)}" ${state.selectedMaterials.includes(m.id) ? 'checked' : ''}><span><strong>${e(m.name)}</strong><small>${e(sizeLabel(m.size))}</small></span></label>`).join('') : '<p class="muted">No source files in this project yet.</p>'}`,
+    `<p class="small muted">Select files the tutor should receive with your messages. Only selected files are sent to your AI provider.</p>${hint}${p.materials.length ? p.materials.map((m) => `<label class="check"><input type="checkbox" name="source" value="${e(m.id)}" ${state.selectedMaterials.includes(m.id) ? 'checked' : ''}><span><strong>${e(m.name)}</strong><small>${e(sizeLabel(m.size))}</small></span></label>`).join('') : '<p class="muted">No source files in this project yet.</p>'}`,
     `${button('Add files', 'upload-material', { style: 'ghost', i: 'plus' })}<button type="button" class="button primary" id="apply-sources">Done</button>`,
   );
   $('#apply-sources', dialog).onclick = () => {
@@ -1536,7 +1597,10 @@ async function makeSession() {
   return session;
 }
 async function turn(message, draftText = message) {
-  if (state.busy) return;
+  if (state.busy) {
+    toast('Still working on the last reply. Wait for it or press Stop.', true);
+    return;
+  }
   if (!activeModel()) {
     state.draft = draftText;
     modelSetup();
@@ -1555,8 +1619,7 @@ async function turn(message, draftText = message) {
   render();
   scrollMessages();
   try {
-    state.session = await api(purl(`/sessions/${state.session.id}/turn`), {
-      method: 'POST',
+    state.session = await post(purl(`/sessions/${state.session.id}/turn`), {
       data: {
         message,
         materialIds: state.selectedMaterials,
@@ -1578,7 +1641,10 @@ async function turn(message, draftText = message) {
   }
 }
 async function plan(message) {
-  if (state.busy) return;
+  if (state.busy) {
+    toast('Still working on the last reply. Wait for it or press Stop.', true);
+    return;
+  }
   if (!activeModel()) {
     modelSetup();
     return;
@@ -1589,8 +1655,7 @@ async function plan(message) {
   state.plannerDraft = '';
   render();
   try {
-    state.project.planner = await api(purl('/planner'), {
-      method: 'POST',
+    state.project.planner = await post(purl('/planner'), {
       data: { message, webSearch: state.webSearch },
       signal: controller.signal,
     });
@@ -2132,6 +2197,10 @@ document.addEventListener('click', async (event) => {
         break;
       case 'choose-materials':
         chooseMaterials();
+        break;
+      case 'clear-sources':
+        state.selectedMaterials = [];
+        render();
         break;
       case 'upload-material':
         state.attachUpload =
