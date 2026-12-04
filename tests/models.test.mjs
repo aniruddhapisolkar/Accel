@@ -95,7 +95,7 @@ test('provider adapters discover and generate with the correct request formats',
 });
 
 test('OpenCode uses official endpoints and conversation-scoped session headers', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'minilearn-opencode-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-opencode-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const storage = new Storage(dir);
   const requests = [];
@@ -103,7 +103,7 @@ test('OpenCode uses official endpoints and conversation-scoped session headers',
     requests.push({ url, options });
     if (url.startsWith('https://opencode.ai/')) {
       assert.equal(options.headers.authorization, 'Bearer fake-key');
-      assert.match(options.headers['user-agent'], /^minilearn\//);
+      assert.match(options.headers['user-agent'], /^accel\//);
       if (!options.headers['x-opencode-session'])
         return Response.json({ error: { message: 'Request is missing x-opencode-session' } }, { status: 400 });
       assert.match(options.headers['x-opencode-session'], /^ses_[a-f0-9]{64}$/);

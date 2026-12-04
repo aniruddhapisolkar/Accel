@@ -1,4 +1,4 @@
-# minilearn contributor guidance
+# Accel contributor guidance
 
 Keep the application quiet, local-first, and small. Project data must be independent, portable, inspectable, and deletable. Model credentials must remain outside projects and must never be exported or exposed to the browser. Preserve stable curriculum IDs when moving or editing lessons.
 

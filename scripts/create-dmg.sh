@@ -10,15 +10,15 @@ set -euo pipefail
 # Creating the image in a single step (no attach, styling, or unmount) and
 # retrying with a growing delay keeps releases publishable.
 #
-# Usage: bash scripts/create-dmg.sh /path/to/minilearn.app /path/to/minilearn.dmg [volume name]
+# Usage: bash scripts/create-dmg.sh /path/to/Accel.app /path/to/accel.dmg [volume name]
 if [[ $# -lt 2 || $# -gt 3 ]]; then
-  echo 'Usage: bash scripts/create-dmg.sh /path/to/minilearn.app /path/to/minilearn.dmg [volume name]' >&2
+  echo 'Usage: bash scripts/create-dmg.sh /path/to/Accel.app /path/to/accel.dmg [volume name]' >&2
   exit 2
 fi
 
 app_path="$1"
 output="$2"
-volume="${3:-minilearn}"
+volume="${3:-Accel}"
 attempts=5
 
 if [[ ! -d "$app_path" ]]; then
@@ -30,7 +30,7 @@ if [[ "$output" != /* ]]; then
 fi
 mkdir -p "$(dirname -- "$output")"
 
-stage=$(mktemp -d "${TMPDIR:-/tmp}/minilearn-dmg.XXXXXX")
+stage=$(mktemp -d "${TMPDIR:-/tmp}/accel-dmg.XXXXXX")
 cleanup() {
   rm -rf "$stage"
   hdiutil detach "/Volumes/$volume" -force >/dev/null 2>&1 || true

@@ -19,7 +19,7 @@ const MAX_RESPONSE: usize = 512 * 1024;
 const MAX_SOURCES: usize = 5;
 const EXA_TIMEOUT_MS: u64 = 18_000;
 const PURILI_TIMEOUT_MS: u64 = 12_000;
-const USER_AGENT_VALUE: &str = "minilearn/0.1.0";
+const USER_AGENT_VALUE: &str = "accel/0.1.0";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -59,7 +59,7 @@ fn check_cancelled(cancel: &CancellationToken) -> AppResult<()> {
     }
 }
 
-/// Keep result URLs as data; minilearn never fetches arbitrary URLs supplied by
+/// Keep result URLs as data; Accel never fetches arbitrary URLs supplied by
 /// the model or a page. Links must be ordinary HTTP(S) URLs without credentials.
 pub(crate) fn safe_url(value: Option<&str>) -> Option<String> {
     let raw = value?;
@@ -326,7 +326,7 @@ async fn exa_search(
         json!({
             "protocolVersion": "2025-11-25",
             "capabilities": {},
-            "clientInfo": { "name": "minilearn", "version": "0.1.0" },
+            "clientInfo": { "name": "accel", "version": "0.1.0" },
         }),
         Some(1),
         cancel,

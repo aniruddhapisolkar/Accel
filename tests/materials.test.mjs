@@ -14,7 +14,7 @@ function pdf(statement) {
 }
 
 test('a selected PDF reaches every provider in a form it accepts', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'minilearn-materials-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-materials-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const bodies = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -78,7 +78,7 @@ test('a selected PDF reaches every provider in a form it accepts', async (t) => 
 });
 
 test('a scanned PDF explains which model can read it instead of failing at the provider', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'minilearn-scanned-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-scanned-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   t.mock.method(globalThis, 'fetch', async () =>
     Response.json({ choices: [{ message: { content: '{"reply":"ok"}' } }] }),

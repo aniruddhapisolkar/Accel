@@ -5,9 +5,14 @@ const width = 184,
   vgap = 44;
 const nodeY = 20;
 
-export function graphMarkup(project, state, { e, icon, button }) {
+export function graphMarkup(
+  project,
+  state,
+  { e, icon, button, ib, collapsed = false },
+) {
   const lessons = project.curriculum.flatMap((m) => m.lessons);
-  return `<section class="graph-stage ${state.view === 'list' ? 'list-mode' : ''} ${project.graph.nodes.length ? 'has-nodes' : ''}"><div class="graph-toolbar"><span class="graph-stat" id="graph-stat"></span><span class="spacer"></span><div class="graph-search-controls"><input class="input" id="graph-search" type="search" aria-label="Search knowledge" placeholder="Search nodes…" value="${e(state.query)}"><select id="graph-lesson" aria-label="Filter by lesson"><option value="">All lessons</option>${lessons.map((l) => `<option value="${e(l.id)}" ${state.lesson === l.id ? 'selected' : ''}>${e(l.title)}</option>`).join('')}</select></div><div class="row" id="graph-zoom-controls"><button class="icon-button" data-graph="zoom-out" title="Zoom out" aria-label="Zoom out">${icon('minus')}</button><span id="graph-zoom-level" class="small muted mono">100%</span><button class="icon-button" data-graph="zoom-in" title="Zoom in" aria-label="Zoom in">${icon('plus')}</button><button class="button minor ghost graph-fit" data-graph="fit" title="Fit the graph to view">${icon('fit')} Fit</button></div><button class="graph-pill" id="graph-view-switch" data-graph="toggle-view">${icon(state.view === 'list' ? 'close' : 'list')} ${state.view === 'list' ? 'Graph' : 'Chains'}</button><button class="graph-pill graph-materials" data-action="graph-materials">${icon('graph')} Add files…</button></div><div id="graph-body"></div><div id="graph-details"></div>${project.graph.nodes.length ? `<div class="graph-bottom-actions">${button('Clear map', 'clear-graph', { style: 'ghost minor', i: 'trash' })}</div>` : ''}</section>`;
+  const hasNodes = project.graph.nodes.length > 0;
+  return `<section class="graph-stage ${state.view === 'list' ? 'list-mode' : ''} ${hasNodes ? 'has-nodes' : ''}"><div class="graph-toolbar">${collapsed ? ib('panel', 'toggle-sidebar', 'Open sidebar') : ''}<span class="graph-stat" id="graph-stat"></span><span class="spacer"></span><div class="graph-search-controls"><input class="input" id="graph-search" type="search" aria-label="Search knowledge" placeholder="Search concepts…" value="${e(state.query)}"><select id="graph-lesson" aria-label="Filter by lesson"><option value="">All lessons</option>${lessons.map((l) => `<option value="${e(l.id)}" ${state.lesson === l.id ? 'selected' : ''}>${e(l.title)}</option>`).join('')}</select></div><div class="row" id="graph-zoom-controls"><button class="icon-button" data-graph="zoom-out" title="Zoom out" aria-label="Zoom out">${icon('minus')}</button><span id="graph-zoom-level" class="small muted mono">100%</span><button class="icon-button" data-graph="zoom-in" title="Zoom in" aria-label="Zoom in">${icon('plus')}</button><button class="button minor ghost graph-fit" data-graph="fit" title="Fit the graph to view">${icon('fit')} Fit</button></div><button class="graph-pill" id="graph-view-switch" data-graph="toggle-view">${icon(state.view === 'list' ? 'graph' : 'list')} ${state.view === 'list' ? 'Graph' : 'List'}</button>${hasNodes ? ib('trash', 'clear-graph', 'Clear knowledge map', {}, 'graph-clear-btn') : ''}</div><div id="graph-body"></div><div id="graph-details"></div></section>`;
 }
 
 function layout(nodes, edges) {
@@ -68,6 +73,7 @@ function layout(nodes, edges) {
     h: maxRows * (height + vgap) - vgap,
   };
 }
+
 function wrapTitle(title) {
   const words = title.trim().split(/\s+/);
   let first = '',
@@ -86,7 +92,11 @@ function wrapTitle(title) {
   return second ? [first, second] : [first || title.slice(0, 25) + '…'];
 }
 
-export function mountGraph(project, state, { e, icon, button, ib, onDelete }) {
+export function mountGraph(
+  project,
+  state,
+  { e, icon, button, onDelete, hasProject = false, progress = {} },
+) {
   const $ = (selector) => document.querySelector(selector);
   const body = $('#graph-body'),
     details = $('#graph-details'),
@@ -98,6 +108,7 @@ export function mountGraph(project, state, { e, icon, button, ib, onDelete }) {
   let currentLayout = null,
     svg = null,
     group = null;
+
   function filtered() {
     const query = state.query.trim().toLowerCase();
     const nodes = fullNodes.filter(
@@ -111,6 +122,7 @@ export function mountGraph(project, state, { e, icon, button, ib, onDelete }) {
       edges: fullEdges.filter((x) => ids.has(x.from) && ids.has(x.to)),
     };
   }
+
   function updateTransform() {
     if (group)
       group.setAttribute(
@@ -119,6 +131,7 @@ export function mountGraph(project, state, { e, icon, button, ib, onDelete }) {
       );
     $('#graph-zoom-level').textContent = `${Math.round(state.zoom * 100)}%`;
   }
+
   function fit() {
     if (!svg || !currentLayout) return;
     const W = svg.clientWidth,
@@ -130,6 +143,7 @@ export function mountGraph(project, state, { e, icon, button, ib, onDelete }) {
     state.fit = false;
     updateTransform();
   }
+
   function zoom(delta, px, py) {
     if (!svg) return;
     const old = state.zoom,
@@ -142,6 +156,7 @@ export function mountGraph(project, state, { e, icon, button, ib, onDelete }) {
     state.fit = false;
     updateTransform();
   }
+
   function setSelected(id) {
     state.selected = id;
     body
@@ -151,6 +166,7 @@ export function mountGraph(project, state, { e, icon, button, ib, onDelete }) {
       );
     updateDetails();
   }
+
   function updateDetails() {
     const node = nodeFor(state.selected);
     if (!node) {
@@ -195,6 +211,21 @@ export function mountGraph(project, state, { e, icon, button, ib, onDelete }) {
         }),
     );
   }
+
+  function emptyAction() {
+    if (fullNodes.length) return '';
+    const allLessons = project.curriculum.flatMap((m) => m.lessons);
+    if (allLessons.length) {
+      const next =
+        allLessons.find((l) => progress[l.id] !== 'complete') || allLessons[0];
+      return `<div class="graph-empty-actions">${button(`Continue: ${next.title}`, 'lesson', { i: 'arrow', style: 'minor', data: { 'data-id': next.id } })}</div>`;
+    }
+    if (hasProject) {
+      return `<div class="graph-empty-actions">${button('Build curriculum', 'go', { i: 'book', style: 'minor', data: { 'data-view': 'curriculum' } })}</div>`;
+    }
+    return '';
+  }
+
   function draw() {
     const { nodes, edges } = filtered();
     const stage = $('.graph-stage');
@@ -205,13 +236,13 @@ export function mountGraph(project, state, { e, icon, button, ib, onDelete }) {
     $('#graph-stat').textContent =
       `${nodes.length} ${nodes.length === 1 ? 'concept' : 'concepts'} · ${edges.length} ${edges.length === 1 ? 'connection' : 'connections'}${nodes.length !== fullNodes.length ? ` (of ${fullNodes.length} concepts)` : ''}`;
     $('#graph-view-switch').innerHTML =
-      `${icon(state.view === 'list' ? 'close' : 'list')} ${state.view === 'list' ? 'Graph' : 'Chains'}`;
+      `${icon(state.view === 'list' ? 'graph' : 'list')} ${state.view === 'list' ? 'Graph' : 'List'}`;
     $('#graph-zoom-controls').style.display =
       state.view === 'list' ? 'none' : 'flex';
     if (state.view === 'list') {
       svg = null;
       group = null;
-      body.innerHTML = `<div class="chains-table"><div class="chain-table-head"><span>Name ↑</span><span>Links</span><span>Created</span></div>${nodes.length ? nodes.map((n) => `<button class="chain-table-row" data-node-id="${e(n.id)}"><div><strong>${e(n.title)}</strong><small>${e(n.statement)}</small></div><span>${fullEdges.filter((x) => x.from === n.id || x.to === n.id).length}</span><span>${e(n.createdAt?.slice(0, 10) || '—')}</span></button>`).join('') : '<div class="chain-table-empty">No matching chains.</div>'}</div>`;
+      body.innerHTML = `<div class="chains-table"><div class="chain-table-head"><span>Concept</span><span>Links</span><span>Created</span></div>${nodes.length ? nodes.map((n) => `<button class="chain-table-row" data-node-id="${e(n.id)}"><div><strong>${e(n.title)}</strong><small>${e(n.statement)}</small></div><span>${fullEdges.filter((x) => x.from === n.id || x.to === n.id).length}</span><span>${e(n.createdAt?.slice(0, 10) || '—')}</span></button>`).join('') : '<div class="chain-table-empty">No matching concepts.</div>'}</div>`;
       body
         .querySelectorAll('[data-node-id]')
         .forEach((b) => (b.onclick = () => setSelected(b.dataset.nodeId)));
@@ -221,7 +252,7 @@ export function mountGraph(project, state, { e, icon, button, ib, onDelete }) {
     if (!nodes.length) {
       svg = null;
       group = null;
-      body.innerHTML = `<div class="graph-empty">${icon('graph')}<h2>${fullNodes.length ? 'No matching concepts' : 'Knowledge graph'}</h2><p>${fullNodes.length ? 'Try a different search or lesson.' : 'Start a session to begin learning.'}</p>${fullNodes.length ? '' : '<span>Attach your material with the paperclip or drag and drop.</span>'}</div>`;
+      body.innerHTML = `<div class="graph-empty">${icon('graph')}<h2>${fullNodes.length ? 'No matching concepts' : 'Knowledge map'}</h2><p>${fullNodes.length ? 'Try a different search or lesson filter.' : 'Concepts you master appear here as a connected map.'}</p>${fullNodes.length ? '' : '<span>Ask a question below, or attach study files with the paperclip.</span>'}${emptyAction()}</div>`;
       updateDetails();
       return;
     }
@@ -296,6 +327,7 @@ export function mountGraph(project, state, { e, icon, button, ib, onDelete }) {
     );
     updateDetails();
   }
+
   search.addEventListener('input', () => {
     state.query = search.value;
     state.fit = true;

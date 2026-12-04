@@ -31,8 +31,8 @@ export function dependenciesReady(root) {
 
 export function ensureDependencies(root = ROOT, npm = process.env.npm_execpath) {
   if (dependenciesReady(root)) return;
-  if (!npm) throw Error('Please launch minilearn with npm start.');
-  console.log('Preparing minilearn dependencies (one-time setup)…');
+  if (!npm) throw Error('Please launch Accel with npm start.');
+  console.log('Preparing Accel dependencies (one-time setup)…');
   const result = spawnSync(
     process.execPath,
     [npm, 'ci', '--omit=dev', '--no-audit', '--no-fund'],
@@ -45,10 +45,10 @@ export function ensureDependencies(root = ROOT, npm = process.env.npm_execpath) 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     if (Number(process.versions.node.split('.')[0]) < 22)
-      throw Error('minilearn requires Node.js 22 or newer.');
+      throw Error('Accel requires Node.js 22 or newer.');
     ensureDependencies();
   } catch (error) {
-    console.error(`minilearn: ${error.message}`);
+    console.error(`Accel: ${error.message}`);
     process.exitCode = 1;
   }
 }

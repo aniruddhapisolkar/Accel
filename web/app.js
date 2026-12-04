@@ -38,7 +38,6 @@ const icons = {
   panel: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
   edit: '<path d="m4 16 11-11 4 4L8 20H4Zm9-9 4 4M15 5l2-2 4 4-2 2"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/>',
-  move: '<path d="M4 8h16m-4-4 4 4-4 4M20 16H4m4-4-4 4 4 4"/>',
   spark:
     '<path d="m12 3 2.3 6.7L21 12l-6.7 2.3L12 21l-2.3-6.7L3 12l6.7-2.3L12 3Z"/>',
   import: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>',
@@ -50,20 +49,17 @@ const icons = {
   paperclip:
     '<path d="M8 12 15 5a4 4 0 0 1 6 6L10 22a6 6 0 0 1-8-8L13 3M6 16l9-9a2 2 0 0 1 3 3l-9 9"/>',
   note: '<path d="M4 3h16v12l-6 6H4Z M14 21v-6h6M8 8h8M8 12h6"/>',
-  flag: '<path d="M5 21V4m0 0c5-4 9 4 14 0v11c-5 4-9-4-14 0"/>',
-  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
-  chat: '<path d="M4 4h16v12H9l-5 5Z"/>',
   minus: '<path d="M5 12h14"/>',
   fit: '<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>',
   list: '<path d="M8 5h12M8 12h12M8 19h12M4 5h.1M4 12h.1M4 19h.1"/>',
   search: '<circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/>',
   globe:
     '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
-  reset: '<path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7h.01"/>',
   arrow: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
   download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  chat: '<path d="M4 4h16v12H9l-5 5Z"/>',
 };
 const icon = (name) =>
   `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${icons[name] || icons.book}</svg>`;
@@ -84,11 +80,13 @@ const button = (
 const ib = (i, action, label, data = {}, extra = '') =>
   `<button type="button" class="icon-button ${extra}" data-action="${action}" aria-label="${e(label)}" title="${e(label)}"${attrs(data)}>${icon(i)}</button>`;
 const brand = () =>
-  `<button class="brand" data-action="home" title="Home"><span class="wordmark">minilearn</span></button>`;
+  `<button class="brand" data-action="home" title="Knowledge map"><span class="wordmark">Accel</span></button>`;
+
 const state = {
   projects: [],
   project: null,
-  view: 'overview',
+  view: 'graph',
+  curriculumTab: 'outline',
   lessonId: null,
   mode: 'learn',
   session: null,
@@ -96,7 +94,6 @@ const state = {
   collapsed: window.innerWidth < 680,
   folded: new Set(),
   sidebarQuery: '',
-  sessionFilter: 'learn',
   homeDraft: '',
   homeMode: 'learn',
   webSearch: false,
@@ -120,6 +117,7 @@ const state = {
     fit: true,
   },
 };
+
 const categoryInfo = {
   content: [
     'Curriculum & source materials',
@@ -142,6 +140,7 @@ const categoryInfo = {
     'data',
   ],
 };
+
 const activeModel = () =>
   state.connections.connections.find(
     (c) => c.id === state.connections.activeConnection,
@@ -159,12 +158,12 @@ const sizeLabel = (n) =>
     : n < 1024 ** 2
       ? `${(n / 1024).toFixed(1)} KB`
       : `${(n / 1024 ** 2).toFixed(1)} MB`;
-const dateLabel = (date) => {
+const dateLabel = (date, includeYear = true) => {
   try {
     return new Intl.DateTimeFormat(undefined, {
       month: 'short',
       day: 'numeric',
-      year: 'numeric',
+      ...(includeYear ? { year: 'numeric' } : {}),
     }).format(new Date(date));
   } catch {
     return '';
@@ -178,13 +177,14 @@ const statusLabel = (status) =>
       : 'Not started';
 const statusDot = (status) =>
   `<span class="lesson-status ${status === 'complete' ? 'complete' : status === 'started' ? 'started' : ''}" title="${statusLabel(status)}"></span>`;
+
 const markdown = (raw, sources = []) => {
   const expressions = [];
   const safeRaw = String(raw).replace(
     /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\((.+?)\\\)|(?<!\\)\$([^$\n]+?)\$/g,
     (match, block, bracket, paren, inline) => {
       const expression = block ?? bracket ?? paren ?? inline;
-      const token = `MINILEARNMATHTOKEN${expressions.length}END`;
+      const token = `ACCELMATHTOKEN${expressions.length}END`;
       expressions.push({
         expression,
         display: Boolean(block ?? bracket),
@@ -217,7 +217,6 @@ const markdown = (raw, sources = []) => {
   );
   const template = document.createElement('template');
   template.innerHTML = html;
-  // Restore equations only in text nodes, never inside a URL or attribute.
   const walker = document.createTreeWalker(
     template.content,
     NodeFilter.SHOW_TEXT,
@@ -225,9 +224,7 @@ const markdown = (raw, sources = []) => {
   const nodes = [];
   while (walker.nextNode()) nodes.push(walker.currentNode);
   for (const node of nodes) {
-    const matches = [
-      ...node.textContent.matchAll(/MINILEARNMATHTOKEN(\d+)END/g),
-    ];
+    const matches = [...node.textContent.matchAll(/ACCELMATHTOKEN(\d+)END/g)];
     if (!matches.length) continue;
     const fragment = document.createDocumentFragment();
     let offset = 0;
@@ -289,6 +286,7 @@ const markdown = (raw, sources = []) => {
   }
   return template.innerHTML;
 };
+
 async function api(path, { method = 'GET', data, signal } = {}) {
   const res = await fetch(path, {
     method,
@@ -305,8 +303,7 @@ async function api(path, { method = 'GET', data, signal } = {}) {
   }
   return value;
 }
-// 409 means another generation is still winding down and nothing ran, so one
-// quiet retry is safe and saves the learner from resending by hand.
+
 async function post(path, { data, signal } = {}) {
   try {
     return await api(path, { method: 'POST', data, signal });
@@ -317,6 +314,7 @@ async function post(path, { data, signal } = {}) {
     return api(path, { method: 'POST', data, signal });
   }
 }
+
 let toastTimer;
 function toast(message, failure = false) {
   const node = $('#toast');
@@ -325,19 +323,21 @@ function toast(message, failure = false) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (node.className = ''), 4200);
 }
+
 function errorMessage(error) {
   return error.name === 'AbortError'
     ? 'Request cancelled.'
     : error.message || 'Something went wrong.';
 }
+
 function modelPill() {
   const c = activeModel();
   return `<div class="model-control"><button class="model-pill" data-action="model-picker" title="${c ? e(c.model) : 'Select a model'}" aria-label="Select model"><span class="truncate">${c ? e(c.model) : 'Select model'}</span><span class="model-caret">▾</span></button></div>`;
 }
+
 const nativeDocuments = (c) =>
   Boolean(c) && ['openai', 'anthropic', 'google'].includes(c.provider);
-// The selected files are always visible above the composer, so nobody has to
-// remember what a session is carrying.
+
 function sourceChips() {
   if (!state.selectedMaterials.length) return '';
   const names = state.selectedMaterials
@@ -353,25 +353,27 @@ function sourceChips() {
       '',
     )}<button type="button" class="source-link" data-action="choose-materials">Change</button><button type="button" class="source-link" data-action="clear-sources">Clear</button></div>`;
 }
+
 function empty(iconName, title, body, actions = '') {
   return `<div class="empty"><div class="empty-icon">${icon(iconName)}</div><h2>${e(title)}</h2><p>${e(body)}</p>${actions ? `<div class="row wrap" style="justify-content:center">${actions}</div>` : ''}</div>`;
 }
-function pageHeader(title, description, actions = '') {
-  return `<div class="page-head between"><div class="grow"><h1>${e(title)}</h1><p>${e(description)}</p></div>${actions ? `<div class="page-actions">${actions}</div>` : ''}</div>`;
-}
+
 function closeDialog() {
   if (dialog.open) dialog.close();
 }
+
 function showDialog(title, body, footer = '', wide = false) {
   dialog.className = wide ? 'wide-dialog' : '';
   dialog.innerHTML = `<div class="dialog-head"><h2 id="dialog-title">${e(title)}</h2>${ib('close', 'close-dialog', 'Close')}</div><div class="dialog-body">${body}</div>${footer ? `<div class="dialog-footer">${footer}</div>` : ''}`;
   if (!dialog.open) dialog.showModal();
 }
-function showSettings(body) {
+
+function showSettings(section, body) {
   dialog.className = 'settings-dialog';
-  dialog.innerHTML = `<div class="settings-heading"><h2 id="dialog-title">Settings</h2>${ib('close', 'close-dialog', 'Close settings')}</div><div class="settings-layout"><nav class="settings-rail" aria-label="Settings sections"><button class="settings-nav active" data-action="models">${icon('key')} Providers</button>${state.project ? `<button class="settings-nav" data-action="settings-data">${icon('data')} Data &amp; export</button>` : ''}</nav><section class="settings-content">${body}</section></div>`;
+  dialog.innerHTML = `<div class="settings-heading"><h2 id="dialog-title">Settings</h2>${ib('close', 'close-dialog', 'Close settings')}</div><div class="settings-layout"><nav class="settings-rail" aria-label="Settings sections"><button class="settings-nav ${section === 'providers' ? 'active' : ''}" data-action="models">${icon('key')} Providers</button>${state.project ? `<button class="settings-nav ${section === 'data' ? 'active' : ''}" data-action="settings-data">${icon('data')} Data &amp; export</button>` : ''}</nav><section class="settings-content">${body}</section></div>`;
   if (!dialog.open) dialog.showModal();
 }
+
 function formDialog(
   title,
   fields,
@@ -402,13 +404,16 @@ function formDialog(
     }
   });
 }
+
 function confirmDialog(title, description, doIt, submit = 'Delete') {
   formDialog(title, `<p>${e(description)}</p>`, doIt, { submit, danger: true });
 }
+
 const field = (label, name, value = '', placeholder = '', extra = '') =>
   `<label class="field">${e(label)}<input class="input" name="${name}" value="${e(value)}" placeholder="${e(placeholder)}" ${extra}></label>`;
 const area = (label, name, value = '', placeholder = '', extra = '') =>
   `<label class="field">${e(label)}<textarea name="${name}" placeholder="${e(placeholder)}" ${extra}>${e(value)}</textarea></label>`;
+
 function canNavigate() {
   if (state.busy) {
     toast('Stop or finish the current generation first.', true);
@@ -416,6 +421,7 @@ function canNavigate() {
   }
   return true;
 }
+
 function hashLocation() {
   if (!state.project) {
     history.replaceState(null, '', location.pathname);
@@ -425,8 +431,6 @@ function hashLocation() {
   if (state.view === 'lesson' && state.lessonId) {
     pieces.push(state.lessonId, state.mode);
     if (state.session) pieces.push(state.session.id);
-  } else if (state.view === 'draft') {
-    pieces.push(state.homeMode);
   }
   history.replaceState(
     null,
@@ -434,9 +438,25 @@ function hashLocation() {
     `#${pieces.map(encodeURIComponent).join('/')}`,
   );
 }
+
 function go(view) {
   if (!canNavigate()) return;
-  if (!state.project && !['overview', 'graph', 'draft'].includes(view)) {
+  if (view === 'planner') {
+    state.curriculumTab = 'plan';
+    view = 'curriculum';
+  }
+  if (view === 'overview' || view === 'library') view = 'graph';
+  if (view === 'data') {
+    if (!state.project) {
+      projectDialog();
+      return;
+    }
+    state.view = 'graph';
+    render();
+    settingsData();
+    return;
+  }
+  if (!state.project && view !== 'graph') {
     projectDialog();
     return;
   }
@@ -448,10 +468,11 @@ function go(view) {
   render();
   window.scrollTo(0, 0);
 }
+
 function applyProject(p) {
   state.project = p;
   if (state.lessonId && !selectedLesson() && state.view === 'lesson') {
-    state.view = 'overview';
+    state.view = 'graph';
     state.lessonId = null;
     state.session = null;
   }
@@ -464,6 +485,7 @@ function applyProject(p) {
     p.graph.nodes.some((n) => n.id === id),
   );
 }
+
 async function refreshProject() {
   applyProject(await api(purl()));
 }
@@ -473,24 +495,30 @@ async function loadProjects() {
 async function loadConnections() {
   state.connections = await api('/api/connections');
 }
+
 async function openProject(
   id,
-  view = 'overview',
+  view = 'graph',
   lessonId = null,
   mode = 'learn',
   sessionId = null,
 ) {
   if (!canNavigate()) return;
   state.project = await api(`/api/projects/${encodeURIComponent(id)}`);
+  if (view === 'planner') {
+    view = 'curriculum';
+    state.curriculumTab = 'plan';
+  } else {
+    state.curriculumTab = 'outline';
+  }
+  if (['overview', 'library', 'draft'].includes(view)) view = 'graph';
   state.view = view;
   state.lessonId = lessonId;
-  state.mode =
-    (view === 'draft' ? lessonId : mode) === 'practice' ? 'practice' : 'learn';
+  state.mode = mode === 'practice' ? 'practice' : 'learn';
   state.session = null;
   state.draft = '';
   state.homeDraft = '';
   state.homeMode = state.mode;
-  state.sessionFilter = state.mode;
   state.answerChoice = '';
   state.confidence = 50;
   state.sidebarQuery = '';
@@ -522,27 +550,21 @@ async function openProject(
     await selectLesson(lessonId, state.mode);
     return;
   }
-  if (
-    ![
-      'overview',
-      'draft',
-      'curriculum',
-      'planner',
-      'materials',
-      'graph',
-      'data',
-    ].includes(view)
-  )
-    state.view = 'overview';
+  if (!['graph', 'curriculum', 'materials'].includes(view)) {
+    state.view = 'graph';
+  }
   hashLocation();
   render();
+  if (view === 'data') settingsData();
   window.scrollTo(0, 0);
 }
-async function selectLesson(id, mode = 'learn') {
+
+async function selectLesson(id, mode = null) {
   if (!canNavigate()) return;
   state.lessonId = id;
-  state.mode = mode;
-  if (state.sessionFilter !== 'all') state.sessionFilter = mode;
+  const lessonSessions = state.project.sessions.filter((s) => s.lessonId === id);
+  const chosenMode = mode || lessonSessions[0]?.mode || 'learn';
+  state.mode = chosenMode === 'practice' ? 'practice' : 'learn';
   state.view = 'lesson';
   state.session = null;
   state.draft = '';
@@ -552,18 +574,18 @@ async function selectLesson(id, mode = 'learn') {
   state.selectedMaterials = [];
   const l = selectedLesson();
   if (!l) {
-    go('overview');
+    go('graph');
     return;
   }
   state.folded.delete(l.moduleId);
   if (window.innerWidth < 680) state.collapsed = true;
   const latest = state.project.sessions.find(
-    (s) => s.lessonId === id && s.mode === mode,
+    (s) => s.lessonId === id && s.mode === state.mode,
   );
   if (latest) {
     state.session = await api(purl(`/sessions/${latest.id}`));
-    state.selectedMaterials = state.session.materialIds.filter((id) =>
-      state.project.materials.some((m) => m.id === id),
+    state.selectedMaterials = state.session.materialIds.filter((mid) =>
+      state.project.materials.some((m) => m.id === mid),
     );
   }
   hashLocation();
@@ -571,69 +593,50 @@ async function selectLesson(id, mode = 'learn') {
   window.scrollTo(0, 0);
   if (state.session?.messages.length) scrollMessages(false);
 }
+
 function sessionRows() {
   const p = state.project,
     q = state.sidebarQuery.trim().toLowerCase();
   if (!p)
-    return `<div class="session-empty">${state.projects.length ? 'Choose a project.' : 'No sessions yet.'}</div>`;
+    return `<div class="session-empty">${state.projects.length ? 'Choose a project above.' : 'Type a topic below or create a project.'}</div>`;
   const matches = (value) => !q || String(value).toLowerCase().includes(q);
-  const row = (l, s = null) => {
-    const mode =
-      s?.mode || (state.sessionFilter === 'practice' ? 'practice' : 'learn');
-    const active =
-      state.view === 'lesson' &&
-      state.lessonId === l.id &&
-      (s ? state.session?.id === s.id : !state.session);
-    const meta = s
-      ? `${state.sessionFilter === 'all' ? (mode === 'learn' ? 'Teaching' : 'Practice') + ' · ' : ''}${dateLabel(s.updatedAt)}`
-      : statusLabel(p.progress[l.id]);
-    return `<button class="session-row lesson-link ${active ? 'active' : ''}" data-action="${s ? 'open-session' : 'lesson'}" data-id="${e(s?.id || l.id)}" data-lesson="${e(l.id)}" data-mode="${mode}"><span class="session-name">${e(l.title)}</span><span class="session-subtitle">${e(meta)}</span></button>`;
-  };
   let count = 0;
   const modules = p.curriculum
     .map((m) => {
-      const rows = m.lessons.flatMap((l) => {
-        if (!matches(l.title) && !matches(m.title)) return [];
-        const sessions = p.sessions.filter(
-          (s) =>
-            s.lessonId === l.id &&
-            (state.sessionFilter === 'all' || s.mode === state.sessionFilter),
-        );
-        const items = sessions.length
-          ? sessions.map((s) => row(l, s))
-          : [row(l)];
-        count += items.length;
-        return items;
-      });
+      const rows = m.lessons
+        .filter((l) => matches(l.title) || matches(m.title))
+        .map((l) => {
+          count++;
+          const active = state.view === 'lesson' && state.lessonId === l.id;
+          const sessionCount = p.sessions.filter(
+            (s) => s.lessonId === l.id,
+          ).length;
+          return `<button class="session-row lesson-link ${active ? 'active' : ''}" data-action="lesson" data-id="${e(l.id)}">${statusDot(p.progress[l.id])}<span class="session-name grow truncate">${e(l.title)}</span>${sessionCount ? `<span class="lesson-count" title="${sessionCount} saved session${sessionCount === 1 ? '' : 's'}">${sessionCount}</span>` : ''}</button>`;
+        });
       if (q && !rows.length && !matches(m.title)) return '';
       const folded = state.folded.has(m.id) && !q;
-      return `<div class="session-folder"><button class="session-folder-row" data-action="fold-module" data-id="${e(m.id)}" aria-expanded="${!folded}">${icon(folded ? 'right' : 'down')}${icon('folder')}<span class="grow truncate">${e(m.title)}</span></button>${folded ? '' : `<div class="session-folder-children">${rows.join('')}</div>`}</div>`;
+      return `<div class="session-folder"><button class="session-folder-row" data-action="fold-module" data-id="${e(m.id)}" aria-expanded="${!folded}">${icon(folded ? 'right' : 'down')}<span class="grow truncate">${e(m.title)}</span></button>${folded ? '' : `<div class="session-folder-children">${rows.join('') || '<div class="session-empty-inline">No lessons yet</div>'}</div>`}</div>`;
     })
     .join('');
   const archived = p.sessions.filter(
-    (s) =>
-      !lessons().some((l) => l.id === s.lessonId) &&
-      (state.sessionFilter === 'all' || s.mode === state.sessionFilter) &&
-      matches(s.lessonTitle),
+    (s) => !lessons().some((l) => l.id === s.lessonId) && matches(s.lessonTitle),
   );
   const archivedRows = archived.length
-    ? `<div class="session-folder"><div class="session-folder-row">${icon('folder')} Archived sessions</div>${archived.map((s) => `<button class="session-row lesson-link" data-action="view-session" data-id="${e(s.id)}"><span class="session-name">${e(s.lessonTitle)}</span><span class="session-subtitle">${e(dateLabel(s.updatedAt))}</span></button>`).join('')}</div>`
+    ? `<div class="session-folder"><div class="session-folder-label">Archived</div><div class="session-folder-children">${archived.map((s) => `<button class="session-row lesson-link" data-action="view-archived-session" data-id="${e(s.id)}">${icon('chat')}<span class="session-name grow truncate">${e(s.lessonTitle)}</span></button>`).join('')}</div></div>`
     : '';
-  return (
-    modules +
-    archivedRows +
-    (!count && !archived.length
-      ? `<div class="session-empty">${q ? 'No sessions match.' : 'No sessions yet.'}</div>`
-      : '')
-  );
+  if (!count && !archived.length) {
+    return q
+      ? '<div class="session-empty">No lessons match.</div>'
+      : '<div class="session-empty">No lessons yet. <button type="button" class="text-link" data-action="go" data-view="curriculum">Build curriculum</button></div>';
+  }
+  return modules + archivedRows;
 }
+
 function projectNav() {
-  const home = ['overview', 'graph', 'draft'].includes(state.view);
   const rows = [
-    ['graph', 'graph', 'Knowledge map', home],
+    ['graph', 'graph', 'Knowledge map', state.view === 'graph'],
     ['curriculum', 'book', 'Curriculum', state.view === 'curriculum'],
     ['materials', 'file', 'Materials', state.view === 'materials'],
-    ['data', 'data', 'Data & export', state.view === 'data'],
   ];
   return `<nav class="project-nav" aria-label="Project pages">${rows
     .map(
@@ -642,58 +645,55 @@ function projectNav() {
     )
     .join('')}</nav>`;
 }
+
 function renderSidebar() {
   const p = state.project;
-  return `<aside class="sidebar"><div class="side-top between">${brand()}${ib('panel', 'toggle-sidebar', 'Collapse sidebar')}</div><div class="sidebar-doors"><button class="sidebar-door" data-action="draft" data-mode="learn">${icon('plus')} Teaching</button><button class="sidebar-door" data-action="draft" data-mode="practice">${icon('dumbbell')} Practice</button></div><div class="workspace-picker"><button class="workspace-project" data-action="projects">${icon('folder')}<span class="grow truncate">${e(p?.name || 'Projects')}</span>${icon('down')}</button><button class="workspace-new" data-action="new-project" title="New project" aria-label="New project">${icon('folderPlus')}<span>New</span></button></div><div class="session-search-row"><span class="caps">Sessions</span><div class="session-search-box">${icon('search')}<input id="session-search" aria-label="Search sessions" placeholder="Search…" value="${e(state.sidebarQuery)}"></div>${p ? ib('plus', 'add-module', 'Add module') : ''}</div><div class="session-filter" role="group" aria-label="Filter sessions">${[
-    ['learn', 'Teaching'],
-    ['practice', 'Practice'],
-    ['all', 'All'],
-  ]
-    .map(
-      ([mode, label]) =>
-        `<button class="${state.sessionFilter === mode ? 'active' : ''}" data-action="session-filter" data-mode="${mode}">${label}</button>`,
-    )
-    .join(
-      '',
-    )}</div><div class="session-list" id="sidebar-rows">${sessionRows()}</div><div class="sidebar-footer">${p ? projectNav() : ''}<button class="sidebar-door sidebar-settings" data-action="models">${icon('settings')} Settings</button></div></aside>`;
+  return `<aside class="sidebar"><div class="side-top between">${brand()}${ib('panel', 'toggle-sidebar', 'Collapse sidebar')}</div><div class="workspace-picker"><button class="workspace-project" data-action="projects">${icon('folder')}<span class="grow truncate">${e(p?.name || 'Choose project')}</span>${icon('down')}</button><button class="workspace-new" data-action="new-project" title="New project" aria-label="New project">${icon('plus')}<span>New</span></button></div>${p ? `<div class="session-search-row"><div class="session-search-box">${icon('search')}<input id="session-search" aria-label="Search lessons" placeholder="Search lessons…" value="${e(state.sidebarQuery)}">${state.sidebarQuery ? ib('close', 'clear-sidebar-search', 'Clear search') : ''}</div></div>` : ''}<div class="session-list" id="sidebar-rows">${sessionRows()}</div><div class="sidebar-footer">${p ? projectNav() : ''}<button class="project-nav-row sidebar-settings" data-action="models">${icon('settings')}<span class="grow">Settings</span></button></div></aside>`;
 }
+
 function topbar() {
-  const lesson = state.view === 'lesson' ? selectedLesson() : null;
-  const title =
-    state.view === 'lesson'
-      ? lesson?.title
-      : {
-          overview: state.project.name,
-          curriculum: 'Curriculum',
-          planner: 'Plan with AI',
-          materials: 'Study materials',
-          graph: 'Knowledge map',
-          data: 'Data & export',
-        }[state.view];
-  return `<header class="topbar">${state.collapsed ? ib('panel', 'toggle-sidebar', 'Open sidebar') : ''}<div class="window-heading grow">${lesson?.moduleTitle ? `<span class="window-kicker truncate">${e(lesson.moduleTitle)}</span>` : ''}<h1 class="window-title truncate" title="${e(title || '')}">${e(title || '')}</h1></div>${state.view === 'lesson' ? `<button class="plan-toggle ${state.planVisible ? 'active' : ''}" data-action="toggle-plan">${icon('graph')} Plan</button><span class="mode-indicator"><span class="mode-ring"></span>${state.mode === 'learn' ? 'Teaching' : 'Practice'}</span>${ib('more', 'session-options', 'Session options')}` : `<button class="topbar-back" data-action="go" data-view="overview">${icon('back')} Back</button>`}</header>`;
+  if (state.view === 'lesson') {
+    const lesson = selectedLesson();
+    const complete = state.project.progress[state.lessonId] === 'complete';
+    const modeSessions = state.project.sessions.filter(
+      (s) => s.lessonId === state.lessonId && s.mode === state.mode,
+    );
+    const sessionPicker =
+      modeSessions.length > 0
+        ? `<select id="session-select" class="session-select" aria-label="Switch session">${modeSessions
+            .map(
+              (s, i) =>
+                `<option value="${e(s.id)}" ${state.session?.id === s.id ? 'selected' : ''}>Session ${modeSessions.length - i} · ${e(dateLabel(s.updatedAt, false))}</option>`,
+            )
+            .join('')}</select>`
+        : '';
+    return `<header class="topbar">${state.collapsed ? ib('panel', 'toggle-sidebar', 'Open sidebar') : ''}<div class="window-heading grow">${lesson?.moduleTitle ? `<span class="window-kicker truncate">${e(lesson.moduleTitle)}</span>` : ''}<h1 class="window-title truncate" title="${e(lesson?.title || '')}">${e(lesson?.title || '')}</h1></div><div class="topbar-controls"><div class="topbar-mode" role="group" aria-label="Learning mode"><button type="button" class="${state.mode === 'learn' ? 'active' : ''}" data-action="mode" data-mode="learn">${icon('book')} Teaching</button><button type="button" class="${state.mode === 'practice' ? 'active' : ''}" data-action="mode" data-mode="practice">${icon('dumbbell')} Practice</button></div>${sessionPicker}${state.session ? `${button('New', 'new-session', { style: 'topbar-pill', i: 'plus', title: 'Start a fresh session' })}${ib('trash', 'delete-session', 'Delete current session', { 'data-id': state.session.id }, 'danger')}` : ''}<button type="button" class="topbar-pill ${complete ? 'complete' : ''}" data-action="toggle-complete" title="${complete ? 'Lesson complete (click to mark in progress)' : 'Mark lesson complete'}">${icon('check')} ${complete ? 'Completed' : 'Complete'}</button><button type="button" class="topbar-pill ${state.planVisible ? 'active' : ''}" data-action="toggle-plan" title="Switch lesson in this module">${icon('list')} Lessons</button></div></header>`;
+  }
+  const title = {
+    curriculum: 'Curriculum',
+    materials: 'Study materials',
+  }[state.view];
+  return `<header class="topbar">${state.collapsed ? ib('panel', 'toggle-sidebar', 'Open sidebar') : ''}<div class="window-heading grow"><h1 class="window-title truncate" title="${e(title || '')}">${e(title || '')}</h1></div><div class="topbar-controls">${state.view === 'curriculum' ? `<div class="topbar-mode" role="group" aria-label="Curriculum view"><button type="button" class="${state.curriculumTab === 'outline' ? 'active' : ''}" data-action="curriculum-tab" data-tab="outline">${icon('book')} Outline</button><button type="button" class="${state.curriculumTab === 'plan' ? 'active' : ''}" data-action="curriculum-tab" data-tab="plan">${icon('spark')} Plan with AI</button></div>` : ''}<button type="button" class="topbar-back" data-action="home">${icon('back')} Map</button></div></header>`;
 }
-function renderOverview() {
-  const p = state.project,
-    all = lessons(),
-    complete = all.filter((l) => p.progress[l.id] === 'complete').length,
-    next = all.find((l) => p.progress[l.id] !== 'complete') || all[0];
-  return `<main class="page narrow"><div class="page-head"><span class="caps">Learning project</span><h1 style="margin-top:9px">${e(p.name)}</h1><p>${all.length ? 'Your curriculum, materials, and learning history.' : 'Build the curriculum the way you want to learn it.'}</p></div>${all.length ? `<div class="overview-progress"><div class="progress-track" aria-label="${complete} of ${all.length} lessons complete"><div style="width:${(complete / all.length) * 100}%"></div></div><span class="small muted">${complete} / ${all.length} complete</span></div><div class="row wrap">${next ? button('Continue learning', 'lesson', { style: 'primary', i: 'arrow', data: { 'data-id': next.id } }) : ''}${button('Edit curriculum', 'go', { i: 'edit', data: { 'data-view': 'curriculum' } })}</div><div class="section"><div class="section-heading between"><h2>Curriculum</h2>${button('Plan with AI', 'go', { style: 'ghost', i: 'spark', data: { 'data-view': 'planner' } })}</div>${p.curriculum.map((m) => `<div class="overview-module"><h3>${e(m.title)}</h3>${m.lessons.length ? m.lessons.map((l) => `<button class="overview-lesson" data-action="lesson" data-id="${e(l.id)}">${statusDot(p.progress[l.id])}<span class="grow">${e(l.title)}</span>${icon('right')}</button>`).join('') : '<span class="small muted">No lessons yet.</span>'}</div>`).join('')}</div>` : empty('book', 'Make a plan', 'Paste a syllabus, talk through a plan with AI, or start with an empty module.', button('Build curriculum', 'go', { style: 'primary', i: 'plus', data: { 'data-view': 'curriculum' } }) + button('Plan with AI', 'go', { i: 'spark', data: { 'data-view': 'planner' } }))}</main>`;
-}
+
 function modeSwitch(mode, action = 'home-mode') {
-  return `<div class="dock-mode-switch" role="group" aria-label="Learning mode"><button class="${mode === 'learn' ? 'active' : ''}" data-action="${action}" data-mode="learn">${icon('book')} Teaching</button><button class="${mode === 'practice' ? 'active' : ''}" data-action="${action}" data-mode="practice">${icon('dumbbell')} Practice</button></div>`;
+  return `<div class="dock-mode-switch" role="group" aria-label="Learning mode"><button type="button" class="${mode === 'learn' ? 'active' : ''}" data-action="${action}" data-mode="learn">${icon('book')} Teaching</button><button type="button" class="${mode === 'practice' ? 'active' : ''}" data-action="${action}" data-mode="practice">${icon('dumbbell')} Practice</button></div>`;
 }
+
 function dockSetup() {
   return activeModel()
     ? ''
     : button('Add a provider key', 'add-model', { style: 'setup-key' });
 }
+
 function webSearchToggle() {
   return `<button type="button" class="web-search-toggle ${state.webSearch ? 'active' : ''}" data-action="toggle-web-search" aria-pressed="${state.webSearch}" title="Optional web search. Only model-generated search queries go to Exa or Purili; results go to your model. No search key needed." ${state.busy ? 'disabled' : ''}>${icon('globe')} Web search</button>`;
 }
-function homeDock(switchMode = true) {
+
+function homeDock() {
   const practice = state.homeMode === 'practice';
   const pick =
-    practice && state.project
+    practice && state.project?.graph.nodes.length
       ? button(
           state.practiceNodes.length
             ? `${state.practiceNodes.length} nodes`
@@ -702,20 +702,27 @@ function homeDock(switchMode = true) {
           { style: 'pick-nodes', i: 'dumbbell' },
         )
       : '';
-  return `<div class="home-dock"><div class="dock-inner">${sourceChips()}<div class="dock-actions">${pick}${dockSetup()}</div><form id="home-form" class="opening-composer" data-drop-composer><textarea name="topic" aria-label="${practice ? 'What do you want to practice?' : 'What do you want to learn?'}" placeholder="${practice ? 'What do you want to practice?' : 'What do you want to learn?'}" rows="1">${e(state.homeDraft)}</textarea>${ib('paperclip', 'choose-materials', 'Attach files', {}, 'composer-attach')}<button type="submit" class="send-square" aria-label="Start session" ${!state.homeDraft.trim() && !state.practiceNodes.length ? 'disabled' : ''}>${icon('enter')}</button></form><div class="dock-stats">${switchMode ? modeSwitch(state.homeMode) : ''}<span class="spacer"></span>${webSearchToggle()}${modelPill()}</div></div></div>`;
+  return `<div class="home-dock"><div class="dock-inner">${sourceChips()}${dockSetup() ? `<div class="dock-actions">${dockSetup()}</div>` : ''}<form id="home-form" class="opening-composer" data-drop-composer><textarea name="topic" aria-label="${practice ? 'What do you want to practice?' : 'What do you want to learn?'}" placeholder="${practice ? 'What do you want to practice?' : 'What do you want to learn?'}" rows="1">${e(state.homeDraft)}</textarea>${ib('paperclip', 'choose-materials', 'Attach files', {}, 'composer-attach')}<button type="submit" class="send-square" aria-label="Start session" ${!state.homeDraft.trim() && !state.practiceNodes.length ? 'disabled' : ''}>${icon('enter')}</button></form><div class="dock-stats">${modeSwitch(state.homeMode)}${pick}<span class="spacer"></span>${webSearchToggle()}${modelPill()}</div></div></div>`;
 }
+
 const emptyGraphProject = { curriculum: [], graph: { nodes: [], edges: [] } };
 function renderHome() {
   const p = state.project || emptyGraphProject;
-  return `<main class="home-workspace">${state.collapsed ? `<div class="floating-sidebar-toggle">${ib('panel', 'toggle-sidebar', 'Open sidebar')}</div>` : ''}${graphMarkup(p, state.graph, { e, icon, button, ib, pageHeader })}${homeDock()}</main>`;
+  return `<main class="home-workspace">${graphMarkup(p, state.graph, { e, icon, button, ib, collapsed: state.collapsed })}${homeDock()}</main>`;
 }
-function renderDraft() {
-  return `<main class="draft-workspace">${state.collapsed ? `<div class="floating-sidebar-toggle">${ib('panel', 'toggle-sidebar', 'Open sidebar')}</div>` : ''}<div class="draft-empty"><h2>${state.homeMode === 'practice' ? 'New practice session' : 'New session'}</h2><p>${state.homeMode === 'practice' ? 'Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem.' : 'The teacher will open by probing what you already know.'}</p></div>${homeDock(false)}</main>`;
-}
+
 function renderCurriculum() {
   const p = state.project;
-  return `<main class="page"><div class="page-head"><h1>Curriculum</h1><p>Your plan is always yours to edit. Add, move, or refine any lesson.</p><div class="row wrap" style="margin-top:18px">${button('Add module', 'add-module', { style: 'primary', i: 'plus' })}${button('Paste outline', 'paste-outline', { i: 'file' })}${button('Plan with AI', 'go', { i: 'spark', data: { 'data-view': 'planner' } })}</div></div>${p.curriculum.length ? p.curriculum.map((m, i) => `<section class="module-card"><div class="module-card-header"><span class="module-number">${String(i + 1).padStart(2, '0')}</span><div class="grow"><h3>${e(m.title)}</h3>${m.description ? `<div class="module-desc">${e(m.description)}</div>` : ''}</div><div class="controls">${i > 0 ? ib('up', 'move-module', 'Move module up', { 'data-id': m.id, 'data-direction': '-1' }) : ''}${i < p.curriculum.length - 1 ? ib('down', 'move-module', 'Move module down', { 'data-id': m.id, 'data-direction': '1' }) : ''}${ib('edit', 'edit-module', 'Edit module', { 'data-id': m.id })}${ib('trash', 'delete-module', 'Delete module', { 'data-id': m.id }, 'danger')}</div></div><div class="module-lessons">${m.lessons.map((l, j) => `<div class="edit-lesson">${statusDot(p.progress[l.id])}<div class="grow"><div class="title">${e(l.title)}</div>${l.description ? `<small>${e(l.description)}</small>` : ''}</div><div class="controls">${ib('plus', 'add-lesson', 'Insert lesson after this one', { 'data-module': m.id, 'data-after': l.id })}${j > 0 ? ib('up', 'move-lesson', 'Move lesson up', { 'data-module': m.id, 'data-id': l.id, 'data-direction': '-1' }) : ''}${j < m.lessons.length - 1 ? ib('down', 'move-lesson', 'Move lesson down', { 'data-module': m.id, 'data-id': l.id, 'data-direction': '1' }) : ''}${ib('edit', 'edit-lesson', 'Edit or move lesson', { 'data-module': m.id, 'data-id': l.id })}${ib('trash', 'delete-lesson', 'Delete lesson', { 'data-module': m.id, 'data-id': l.id }, 'danger')}</div></div>`).join('')}<button class="add-inline" data-action="add-lesson" data-module="${e(m.id)}">${icon('plus')} Add lesson</button></div></section>`).join('') : empty('book', 'Start from scratch', 'Add a module, paste an outline, or plan the curriculum with AI.')}</main>`;
+  if (state.curriculumTab === 'plan') {
+    const planner = p.planner,
+      working = state.busy?.kind === 'planner';
+    return `<main class="page wide"><div class="page-head between"><p>Talk through your curriculum with AI. Nothing changes until you apply a proposal.</p><div class="page-actions">${planner.messages.length ? button('Clear chat', 'clear-planner', { style: 'ghost', i: 'trash' }) : ''}</div></div><div class="planner-grid"><div><div class="planner-messages">${planner.messages.length ? planner.messages.map((m) => messageHTML(m)).join('') : `<div class="card"><h3>What would you like to learn?</h3><p class="muted">Paste a full syllabus, describe a subject and your goals, or ask for a specific edit — for example, “Add spectral decomposition after eigenvectors in Module 5.”</p></div>`}${working ? `<div class="thinking"><span class="spinner"></span>Working on your curriculum…</div>` : ''}</div><form id="planner-form" class="planner-composer"><textarea name="message" aria-label="Message to curriculum planner" placeholder="Describe your curriculum or a change…" ${working ? 'disabled' : ''}>${e(state.plannerDraft)}</textarea><div class="row" style="justify-content:flex-end">${working ? button('Stop', 'stop', { i: 'stop' }) : `${webSearchToggle()}${button('Paste outline', 'paste-outline', { style: 'ghost', i: 'file' })}<button class="button primary" type="submit">${icon('send')} Send</button>`}</div></form></div><aside class="card planner-preview"><div class="between"><h3>${planner.proposal ? 'Proposed curriculum' : 'Current curriculum'}</h3><span class="tag ${planner.proposal ? 'complete' : ''}">${planner.proposal ? 'Review' : 'Saved'}</span></div>${planner.proposal ? proposalChanges(planner.proposal, p.curriculum) : ''}${(planner.proposal || p.curriculum).length ? proposalList(planner.proposal || p.curriculum) : '<p class="small muted">Your curriculum is empty.</p>'}${planner.proposal ? `<div class="notice small">Review the outline before applying. Existing lesson sessions follow their stable IDs.</div><div class="row wrap" style="margin-top:12px">${button('Apply proposal', 'apply-proposal', { style: 'primary', i: 'check' })}${button('Discard', 'discard-proposal', { style: 'ghost' })}</div>` : ''}</aside></div></main>`;
+  }
+  const all = lessons(),
+    complete = all.filter((l) => p.progress[l.id] === 'complete').length;
+  return `<main class="page"><div class="page-head between"><div class="grow"><p>${all.length ? `${complete} of ${all.length} lessons complete. Click any lesson to open it.` : 'Add modules yourself, paste an outline, or plan one with AI.'}</p></div><div class="page-actions">${button('Add module', 'add-module', { style: 'primary', i: 'plus' })}${button('Paste outline', 'paste-outline', { i: 'file' })}${button('Plan with AI', 'curriculum-tab', { i: 'spark', data: { 'data-tab': 'plan' } })}</div></div>${p.curriculum.length ? p.curriculum.map((m, i) => `<section class="module-card"><div class="module-card-header"><span class="module-number">${String(i + 1).padStart(2, '0')}</span><div class="grow"><h3>${e(m.title)}</h3>${m.description ? `<div class="module-desc">${e(m.description)}</div>` : ''}</div><div class="controls">${i > 0 ? ib('up', 'move-module', 'Move module up', { 'data-id': m.id, 'data-direction': '-1' }) : ''}${i < p.curriculum.length - 1 ? ib('down', 'move-module', 'Move module down', { 'data-id': m.id, 'data-direction': '1' }) : ''}${ib('edit', 'edit-module', 'Edit module', { 'data-id': m.id })}${ib('trash', 'delete-module', 'Delete module', { 'data-id': m.id }, 'danger')}</div></div><div class="module-lessons">${m.lessons.map((l, j) => `<div class="edit-lesson">${statusDot(p.progress[l.id])}<button type="button" class="edit-lesson-open grow" data-action="lesson" data-id="${e(l.id)}"><span class="title">${e(l.title)}</span>${l.description ? `<small>${e(l.description)}</small>` : ''}</button><div class="controls">${ib('plus', 'add-lesson', 'Insert lesson after this one', { 'data-module': m.id, 'data-after': l.id })}${j > 0 ? ib('up', 'move-lesson', 'Move lesson up', { 'data-module': m.id, 'data-id': l.id, 'data-direction': '-1' }) : ''}${j < m.lessons.length - 1 ? ib('down', 'move-lesson', 'Move lesson down', { 'data-module': m.id, 'data-id': l.id, 'data-direction': '1' }) : ''}${ib('edit', 'edit-lesson', 'Edit or move lesson', { 'data-module': m.id, 'data-id': l.id })}${ib('trash', 'delete-lesson', 'Delete lesson', { 'data-module': m.id, 'data-id': l.id }, 'danger')}</div></div>`).join('')}<button class="add-inline" data-action="add-lesson" data-module="${e(m.id)}">${icon('plus')} Add lesson</button></div></section>`).join('') : empty('book', 'Start your curriculum', 'Add a module, paste an outline, or plan the curriculum with AI.', button('Add module', 'add-module', { style: 'primary', i: 'plus' }) + button('Plan with AI', 'curriculum-tab', { i: 'spark', data: { 'data-tab': 'plan' } }))}</main>`;
 }
+
 function safeSourceURL(value) {
   try {
     const url = new URL(value);
@@ -728,6 +735,7 @@ function safeSourceURL(value) {
     return '';
   }
 }
+
 function webSearchSources(search) {
   if (!search) return '';
   if (search.status !== 'ok')
@@ -742,14 +750,17 @@ function webSearchSources(search) {
     })
     .join('')}</ol></details>`;
 }
+
 function messageHTML(m, { save = false, showQuestion = true } = {}) {
   return m.role === 'user'
     ? `<article class="message user"><div class="user-bubble">${e(m.content)}</div></article>`
     : `<article class="message assistant">${m.content ? `<div class="markdown">${markdown(m.content, m.webSearch?.sources || [])}</div>` : ''}${webSearchSources(m.webSearch)}${showQuestion && m.question ? `<div class="past-question"><span class="caps">${e(questionLabel(m.question.kind))}</span><div class="markdown">${markdown(m.question.prompt)}</div>${m.question.options.length ? `<ol class="past-options">${m.question.options.map((option) => `<li>${markdown(option)}</li>`).join('')}</ol>` : ''}</div>` : ''}${save ? `<div class="message-actions">${m.content ? button('Save as study note', 'save-message', { i: 'note', style: 'minor', data: { 'data-id': m.id } }) : ''}${ib('trash', 'delete-exchange', 'Delete this exchange', { 'data-id': m.id }, 'danger')}</div>` : ''}</article>`;
 }
+
 function proposalList(curriculum) {
   return `<ul class="proposal-list">${curriculum.map((m) => `<li><strong>${e(m.title)}</strong><ol>${m.lessons.map((l) => `<li>${e(l.title)}</li>`).join('')}</ol></li>`).join('')}</ul>`;
 }
+
 function proposalChanges(proposal, current) {
   const flatten = (modules) =>
     new Map(
@@ -804,85 +815,67 @@ function proposalChanges(proposal, current) {
     )
     .join('')}</details>`;
 }
-function renderPlanner() {
-  const planner = state.project.planner,
-    working = state.busy?.kind === 'planner';
-  return `<main class="page wide"><div class="page-head"><h1>Plan with AI</h1><p>Talk through your curriculum. Nothing changes until you apply a proposal.</p><div class="row wrap" style="margin-top:14px">${button('Back to editor', 'go', { i: 'back', data: { 'data-view': 'curriculum' } })}${planner.messages.length ? button('Clear conversation', 'clear-planner', { style: 'ghost', i: 'trash' }) : ''}</div></div><div class="planner-grid"><div><div class="planner-messages">${planner.messages.length ? planner.messages.map((m) => messageHTML(m)).join('') : `<div class="card"><h3>What would you like to learn?</h3><p class="muted">Paste a full syllabus, describe a subject and your goals, or ask for a specific change — for example, “Add spectral decomposition after eigenvectors in Module 5.”</p></div>`}${working ? `<div class="thinking"><span class="spinner"></span>Working on your curriculum…</div>` : ''}</div><form id="planner-form" class="planner-composer"><textarea name="message" aria-label="Message to curriculum planner" placeholder="Describe your curriculum or a change…" ${working ? 'disabled' : ''}>${e(state.plannerDraft)}</textarea><div class="row" style="justify-content:flex-end">${working ? button('Stop', 'stop', { i: 'stop' }) : `${webSearchToggle()}${button('Paste outline', 'paste-outline', { style: 'ghost', i: 'file' })}<button class="button primary" type="submit">${icon('send')} Send</button>`}</div></form></div><aside class="card planner-preview"><div class="between"><h3>${planner.proposal ? 'Proposed curriculum' : 'Current curriculum'}</h3><span class="tag ${planner.proposal ? 'complete' : ''}">${planner.proposal ? 'Review' : 'Saved'}</span></div>${planner.proposal ? proposalChanges(planner.proposal, state.project.curriculum) : ''}${(planner.proposal || state.project.curriculum).length ? proposalList(planner.proposal || state.project.curriculum) : '<p class="small muted">Your curriculum is empty.</p>'}${planner.proposal ? `<div class="notice small">Review the full outline before applying. Your existing lesson sessions and progress follow their stable IDs.</div><div class="row wrap" style="margin-top:12px">${button('Apply proposal', 'apply-proposal', { style: 'primary', i: 'check' })}${button('Discard', 'discard-proposal', { style: 'ghost' })}</div>` : ''}</aside></div></main>`;
-}
+
 const questionLabel = (kind) =>
   ({
     prediction: 'Prediction',
     check: 'Check your understanding',
     practice: 'Practice',
   })[kind] || 'Question';
+
 function activeQuestion() {
   const message = state.session?.messages.at(-1);
   return message?.role === 'assistant' ? message.question : null;
 }
+
 function renderPlanPanel() {
   if (!state.planVisible) return '';
   const lesson = selectedLesson(),
     module = state.project.curriculum.find((m) => m.id === lesson?.moduleId);
   if (!module) return '';
-  return `<aside class="session-plan"><div class="between"><span class="caps">${e(module.title)}</span>${ib('close', 'toggle-plan', 'Close plan')}</div><div class="plan-nodes">${module.lessons.map((l, i) => `${i ? '<span class="plan-arrow">↓</span>' : ''}<button class="plan-node ${l.id === lesson.id ? 'active' : ''}" data-action="lesson" data-id="${e(l.id)}" data-mode="${state.mode}">${e(l.title)}</button>`).join('')}</div></aside>`;
+  return `<aside class="session-plan"><div class="between"><span class="caps truncate">${e(module.title)}</span>${ib('close', 'toggle-plan', 'Close lessons')}</div><div class="plan-nodes">${module.lessons.map((l) => `<button class="plan-node ${l.id === lesson.id ? 'active' : ''}" data-action="lesson" data-id="${e(l.id)}" data-mode="${state.mode}">${statusDot(state.project.progress[l.id])}<span class="grow truncate">${e(l.title)}</span></button>`).join('')}</div></aside>`;
 }
+
 function answerDock(working) {
   const question = activeQuestion();
   const footer = `<div class="dock-stats"><span class="spacer"></span>${webSearchToggle()}${modelPill()}</div>`;
   if (!question)
-    return `<div class="session-dock"><div class="dock-inner">${sourceChips()}<div class="dock-actions">${dockSetup()}</div><form id="lesson-form" class="opening-composer" data-drop-composer><textarea name="message" id="lesson-message" aria-label="Your message" placeholder="${state.session?.messages.length ? 'Ask a question or explain your thinking…' : state.mode === 'learn' ? 'What do you want to learn?' : 'What do you want to practice?'}" rows="1" ${working ? 'disabled' : ''}>${e(state.draft)}</textarea>${ib('paperclip', 'choose-materials', 'Attach files', {}, 'composer-attach')}${working ? `<button type="button" class="send-square stop-square" data-action="stop" aria-label="Stop">${icon('stop')}</button>` : `<button class="send-square" type="submit" aria-label="Submit message" ${!state.draft.trim() ? 'disabled' : ''}>${icon('enter')}</button>`}</form>${footer}</div></div>`;
+    return `<div class="session-dock"><div class="dock-inner">${sourceChips()}${dockSetup() ? `<div class="dock-actions">${dockSetup()}</div>` : ''}<form id="lesson-form" class="opening-composer" data-drop-composer><textarea name="message" id="lesson-message" aria-label="Your message" placeholder="${state.session?.messages.length ? 'Ask a question or explain your thinking…' : state.mode === 'learn' ? 'What do you want to learn?' : 'What do you want to practice?'}" rows="1" ${working ? 'disabled' : ''}>${e(state.draft)}</textarea>${ib('paperclip', 'choose-materials', 'Attach files', {}, 'composer-attach')}${working ? `<button type="button" class="send-square stop-square" data-action="stop" aria-label="Stop">${icon('stop')}</button>` : `<button class="send-square" type="submit" aria-label="Submit message" ${!state.draft.trim() ? 'disabled' : ''}>${icon('enter')}</button>`}</form>${footer}</div></div>`;
   const hasChoices = question.options.length > 0;
   const options = hasChoices
     ? `<div class="quiz-options">${question.options.map((option, i) => `<label class="quiz-option ${state.answerChoice === String(i) ? 'selected' : ''}"><input type="radio" name="choice" value="${i}" ${state.answerChoice === String(i) ? 'checked' : ''} ${working ? 'disabled' : ''}><span class="markdown">${markdown(option)}</span></label>`).join('')}<label class="quiz-option unknown ${state.answerChoice === 'unknown' ? 'selected' : ''}"><input type="radio" name="choice" value="unknown" ${state.answerChoice === 'unknown' ? 'checked' : ''} ${working ? 'disabled' : ''}><span>I don't know</span></label></div>`
     : '';
-  return `<div class="session-dock question-dock-wrap"><div class="dock-inner">${sourceChips()}<div class="dock-actions">${dockSetup()}</div><form id="lesson-form" class="question-dock" data-drop-composer><section class="question-body"><div class="caps question-kind">${questionLabel(question.kind)}</div><div class="markdown question-prompt">${markdown(question.prompt)}</div>${options}</section><div class="confidence-row"><label class="caps" for="confidence">Confidence</label><input id="confidence" name="confidence" type="range" min="0" max="100" value="${state.confidence}" style="--confidence:${state.confidence}%" ${working ? 'disabled' : ''}><output id="confidence-value">${state.confidence}%</output></div><div class="thinking-wrap"><label class="caps" for="lesson-message">Your thinking</label><textarea id="lesson-message" name="message" aria-label="Your message" placeholder="${hasChoices ? 'Why this answer? Whatever comes to mind.' : 'Work through your answer. Whatever comes to mind.'}" ${working ? 'disabled' : ''}>${e(state.draft)}</textarea><div class="thinking-footer"><span class="small muted">↵ submits · ⇧↵ newline</span><span class="spacer"></span>${ib('paperclip', 'choose-materials', 'Attach files', {}, 'composer-attach')}${working ? button('Stop', 'stop', { i: 'stop', style: 'danger' }) : `<button class="button primary submit-answer" type="submit" ${!state.draft.trim() && !state.answerChoice ? 'disabled' : ''}>Submit answer</button>`}</div></div></form>${footer}</div></div>`;
+  return `<div class="session-dock question-dock-wrap"><div class="dock-inner">${sourceChips()}${dockSetup() ? `<div class="dock-actions">${dockSetup()}</div>` : ''}<form id="lesson-form" class="question-dock" data-drop-composer><section class="question-body"><div class="caps question-kind">${questionLabel(question.kind)}</div><div class="markdown question-prompt">${markdown(question.prompt)}</div>${options}</section><div class="confidence-row"><label class="caps" for="confidence">Confidence</label><input id="confidence" name="confidence" type="range" min="0" max="100" value="${state.confidence}" style="--confidence:${state.confidence}%" ${working ? 'disabled' : ''}><output id="confidence-value">${state.confidence}%</output></div><div class="thinking-wrap"><label class="caps" for="lesson-message">Your thinking</label><textarea id="lesson-message" name="message" aria-label="Your message" placeholder="${hasChoices ? 'Why this answer? Whatever comes to mind.' : 'Work through your answer. Whatever comes to mind.'}" ${working ? 'disabled' : ''}>${e(state.draft)}</textarea><div class="thinking-footer"><span class="small muted">↵ submits · ⇧↵ newline</span><span class="spacer"></span>${ib('paperclip', 'choose-materials', 'Attach files', {}, 'composer-attach')}${working ? button('Stop', 'stop', { i: 'stop', style: 'danger' }) : `<button class="button primary submit-answer" type="submit" ${!state.draft.trim() && !state.answerChoice ? 'disabled' : ''}>Submit answer</button>`}</div></div></form>${footer}</div></div>`;
 }
+
 function renderLesson() {
   const l = selectedLesson();
-  if (!l) return renderOverview();
+  if (!l) return renderHome();
   const s = state.session,
     working = state.busy?.kind === 'session',
     last = s?.messages.at(-1);
-  return `<main class="session-page"><div class="lesson-content" id="messages">${s?.messages.length ? s.messages.map((m) => messageHTML(m, { save: true, showQuestion: m.id !== last?.id || !activeQuestion() })).join('') : `<div class="lesson-empty"><h2>${state.mode === 'learn' ? 'New session' : 'New practice session'}</h2><p>${l.description ? e(l.description) : state.mode === 'learn' ? 'The teacher will open by probing what you already know.' : 'Describe what you want to practice or bring your own problem.'}</p>${!working ? button(state.mode === 'learn' ? 'Begin lesson' : 'Begin practice', 'begin-session', { style: 'ghost minor', i: 'arrow' }) : ''}</div>`}${working ? `<div class="thinking"><span class="spinner"></span>Thinking…</div>` : ''}</div>${answerDock(working)}${renderPlanPanel()}</main>`;
+  return `<main class="session-page"><div class="lesson-content" id="messages"><div class="lesson-messages">${s?.messages.length ? s.messages.map((m) => messageHTML(m, { save: true, showQuestion: m.id !== last?.id || !activeQuestion() })).join('') : `<div class="lesson-empty"><h2>${state.mode === 'learn' ? 'New teaching session' : 'New practice session'}</h2><p>${l.description ? e(l.description) : state.mode === 'learn' ? 'The teacher will open by probing what you already know.' : 'Describe what you want to practice or bring your own problem.'}</p>${!working ? button(state.mode === 'learn' ? 'Begin lesson' : 'Begin practice', 'begin-session', { style: 'primary minor', i: 'arrow' }) : ''}</div>`}${working ? `<div class="thinking"><span class="spinner"></span>Thinking…</div>` : ''}</div></div>${answerDock(working)}${renderPlanPanel()}</main>`;
 }
+
 function renderMaterials() {
   const p = state.project;
-  return `<main class="page"><div class="page-head"><h1>Study materials</h1><p>Everything here belongs to this project. Source files are copied into its folder.</p></div><section class="section"><div class="section-heading between"><h2>Source files</h2>${button('Add files', 'upload-material', { i: 'plus' })}</div><div id="dropzone" class="dropzone">${icon('paperclip')}<strong> Drop your files here or ${button('browse', 'upload-material', { style: 'ghost minor' })}</strong><p>Text, PDFs, and images can be referenced during a session. Files up to 20 MB.</p></div>${p.materials.length ? p.materials.map((m) => `<div class="file-row"><div class="file-icon">${icon('file')}</div><div class="grow"><strong class="truncate">${e(m.name)}</strong><small>${e(sizeLabel(m.size))} · ${e(dateLabel(m.createdAt))}</small></div><a class="icon-button" title="Download file" aria-label="Download ${e(m.name)}" href="${purl(`/materials/${m.id}`)}" download>${icon('download')}</a>${ib('trash', 'delete-material', 'Delete source file', { 'data-id': m.id }, 'danger')}</div>`).join('') : '<p class="small muted">No source files added.</p>'}</section><section class="section"><div class="section-heading between"><h2>Study notes</h2>${button('New note', 'new-note', { i: 'plus' })}</div>${p.generated.length ? p.generated.map((n) => `<div class="note-row"><div class="file-icon">${icon('note')}</div><button class="grow" style="text-align:left;padding:0" data-action="view-note" data-id="${e(n.id)}"><strong>${e(n.title)}</strong><small>${e(dateLabel(n.createdAt))}</small></button>${ib('edit', 'edit-note', 'Edit note', { 'data-id': n.id })}${ib('trash', 'delete-note', 'Delete note', { 'data-id': n.id }, 'danger')}</div>`).join('') : '<p class="small muted">Save an explanation from a lesson, or create a note of your own.</p>'}</section></main>`;
+  return `<main class="page narrow"><div class="page-head"><p>Source files stay inside this project folder and can be attached to any session.</p></div><section class="section"><div class="section-heading between"><h2>Source files</h2>${button('Add files', 'upload-material', { i: 'plus' })}</div><div id="dropzone" class="dropzone">${icon('paperclip')}<strong> Drop files here or ${button('browse', 'upload-material', { style: 'ghost minor' })}</strong><p>Text, PDFs, and images up to 20 MB.</p></div>${p.materials.length ? p.materials.map((m) => `<div class="file-row"><div class="file-icon">${icon('file')}</div><div class="grow"><strong class="truncate">${e(m.name)}</strong><small>${e(sizeLabel(m.size))} · ${e(dateLabel(m.createdAt))}</small></div><a class="icon-button" title="Download file" aria-label="Download ${e(m.name)}" href="${purl(`/materials/${m.id}`)}" download>${icon('download')}</a>${ib('trash', 'delete-material', 'Delete source file', { 'data-id': m.id }, 'danger')}</div>`).join('') : '<p class="small muted">No source files added.</p>'}</section><section class="section"><div class="section-heading between"><h2>Study notes</h2>${button('New note', 'new-note', { i: 'plus' })}</div>${p.generated.length ? p.generated.map((n) => `<div class="note-row"><div class="file-icon">${icon('note')}</div><button class="grow" style="text-align:left;padding:0" data-action="view-note" data-id="${e(n.id)}"><strong>${e(n.title)}</strong><small>${e(dateLabel(n.createdAt))}</small></button>${ib('edit', 'edit-note', 'Edit note', { 'data-id': n.id })}${ib('trash', 'delete-note', 'Delete note', { 'data-id': n.id }, 'danger')}</div>`).join('') : '<p class="small muted">Save an explanation from a lesson, or create a note of your own.</p>'}</section></main>`;
 }
-function renderData() {
-  const p = state.project;
-  return `<main class="page narrow">${pageHeader('Data & export', 'You own what minilearn keeps. Export, reset, or remove any category of data.')}<div class="row wrap" style="margin-bottom:22px">${button('Export .learn', 'export', { style: 'primary', i: 'export' })}${button('Clear selected data', 'clear-data', { i: 'trash' })}</div><div class="card">${Object.entries(
-    categoryInfo,
-  )
-    .map(
-      ([key, [name, description, i]]) =>
-        `<div class="data-category">${icon(i)}<div class="grow"><h3>${name}</h3><p>${description}</p>${key === 'history' && p.sessions.length ? `<div style="margin-top:7px">${button('Manage sessions', 'manage-history', { style: 'minor', i: 'chat' })}</div>` : ''}</div><span class="small muted">${p.storage[key].files} files · ${e(sizeLabel(p.storage[key].bytes))}</span></div>`,
-    )
-    .join(
-      '',
-    )}</div><div class="section"><h2>Project</h2><div class="card"><div class="between"><div><h3>${e(p.name)}</h3><p class="small muted">Created ${e(dateLabel(p.createdAt))}</p></div>${button('Rename', 'rename-project', { i: 'edit' })}</div><div class="divider"></div><div class="between"><span class="caps">Local folder</span>${button('Copy path', 'copy-folder', { style: 'ghost minor' })}</div><p class="mono" style="overflow-wrap:anywhere;margin:5px 0">${e(p.folder)}</p><p class="small muted">This folder is independent. Move or share a full .learn export to open it elsewhere.</p></div></div><div class="notice">Model credentials are global to your installation, never included in a .learn file. Clearing local caches does not delete data retained independently by your AI provider.</div><div class="danger-zone between"><div><h3>Delete project</h3><p class="small muted">Permanently remove this project and everything inside it.</p></div>${button('Delete project', 'delete-project', { style: 'danger', i: 'trash' })}</div></main>`;
-}
+
 function render() {
-  const viewKey = `${state.project?.id || ''}/${state.view}/${state.lessonId || ''}/${state.session?.id || ''}`;
+  const viewKey = `${state.project?.id || ''}/${state.view}/${state.curriculumTab}/${state.lessonId || ''}/${state.session?.id || ''}`;
   const previousPanel = $('.main-panel');
   const sameView = previousPanel?.dataset.viewKey === viewKey;
   const transcriptScroll = sameView ? $('#messages')?.scrollTop : null;
   const pageScroll = sameView ? $('.main-panel > .page')?.scrollTop : null;
   const sidebarScroll = $('.session-list')?.scrollTop;
+  const home = !state.project || state.view === 'graph';
   let content;
-  const home =
-    (!state.project && state.view !== 'draft') ||
-    ['overview', 'graph', 'library'].includes(state.view);
-  const draft = state.view === 'draft';
   if (home) content = renderHome();
-  else if (draft) content = renderDraft();
   else
     switch (state.view) {
       case 'curriculum':
         content = renderCurriculum();
-        break;
-      case 'planner':
-        content = renderPlanner();
         break;
       case 'lesson':
         content = renderLesson();
@@ -890,13 +883,10 @@ function render() {
       case 'materials':
         content = renderMaterials();
         break;
-      case 'data':
-        content = renderData();
-        break;
       default:
         content = renderHome();
     }
-  root.innerHTML = `<div class="app-shell ${state.collapsed ? 'collapsed' : ''}">${renderSidebar()}<div class="main-panel ${home || draft ? 'canvas-panel' : ''}">${home || draft ? '' : topbar()}${content}</div></div>`;
+  root.innerHTML = `<div class="app-shell ${state.collapsed ? 'collapsed' : ''}">${renderSidebar()}<div class="main-panel ${home ? 'canvas-panel' : ''}">${home ? '' : topbar()}${content}</div></div>`;
   $('.main-panel').dataset.viewKey = viewKey;
   if (transcriptScroll != null && $('#messages'))
     $('#messages').scrollTop = transcriptScroll;
@@ -911,9 +901,12 @@ function render() {
       button,
       ib,
       onDelete: deleteGraphNode,
+      hasProject: Boolean(state.project),
+      progress: state.project?.progress || {},
     });
 }
-function scrollMessages(smooth = true) {
+
+function scrollMessages() {
   requestAnimationFrame(() => {
     const transcript = $('#messages');
     if (transcript) transcript.scrollTop = transcript.scrollHeight;
@@ -929,6 +922,7 @@ async function saveCurriculum(curriculum) {
 function curriculumCopy() {
   return structuredClone(state.project.curriculum);
 }
+
 function moduleDialog(moduleId) {
   const m = state.project.curriculum.find((m) => m.id === moduleId);
   formDialog(
@@ -963,6 +957,7 @@ function moduleDialog(moduleId) {
     { submit: m ? 'Save changes' : 'Add module' },
   );
 }
+
 function lessonDialog(moduleId, lessonId, after) {
   const m = state.project.curriculum.find((m) => m.id === moduleId),
     l = m.lessons.find((l) => l.id === lessonId);
@@ -1009,10 +1004,11 @@ function lessonDialog(moduleId, lessonId, after) {
     { submit: l ? 'Save changes' : 'Add lesson' },
   );
 }
+
 function pasteOutline() {
   formDialog(
     'Paste curriculum',
-    `<p class="small muted">Paste a course outline, with headings for modules and bullets for lessons. You can also use Plan with AI for arbitrary prose.</p>${area('Outline', 'text', '', 'Module 1: Vector spaces\n- Vectors\n- Span\n- Linear independence\n\nModule 2: Linear transformations', 'required rows="9"')}`,
+    `<p class="small muted">Paste a course outline, with headings for modules and bullets for lessons.</p>${area('Outline', 'text', '', 'Module 1: Vector spaces\n- Vectors\n- Span\n- Linear independence\n\nModule 2: Linear transformations', 'required rows="9"')}`,
     async (values) => {
       const { curriculum } = await api(purl('/curriculum/parse'), {
         method: 'POST',
@@ -1026,6 +1022,7 @@ function pasteOutline() {
       $('#append-outline', dialog).onclick = async () => {
         try {
           await saveCurriculum([...curriculumCopy(), ...curriculum]);
+          state.curriculumTab = 'outline';
           closeDialog();
           go('curriculum');
         } catch (err) {
@@ -1036,6 +1033,7 @@ function pasteOutline() {
         try {
           const apply = async () => {
             await saveCurriculum(curriculum);
+            state.curriculumTab = 'outline';
             closeDialog();
             go('curriculum');
           };
@@ -1057,6 +1055,7 @@ function pasteOutline() {
     { submit: 'Preview outline', wide: true },
   );
 }
+
 function noteDialog(note = null, initialBody = '') {
   formDialog(
     note ? 'Edit study note' : 'Save study note',
@@ -1091,6 +1090,7 @@ function noteDialog(note = null, initialBody = '') {
     { submit: 'Save note', wide: true },
   );
 }
+
 function modelSetup(existing = null) {
   const provider = existing?.provider || 'openai';
   const keyHint = (value) =>
@@ -1115,6 +1115,7 @@ function modelSetup(existing = null) {
     )
     .join('');
   showSettings(
+    'providers',
     `<h3 class="settings-section-title">Providers</h3><div class="settings-section-label">${existing ? 'Edit provider' : 'Add a provider'}</div><form id="connection-form"><label class="field">Provider<select name="provider" id="provider-select" ${existing ? 'disabled' : ''}>${options}</select></label><div id="custom-fields" class="${provider === 'custom' ? '' : 'hidden'}">${field('API base URL', 'baseUrl', existing?.baseUrl || 'http://localhost:11434/v1', 'http://localhost:11434/v1')}<div class="provider-presets" style="margin-top:-9px;margin-bottom:15px"><button type="button" data-preset="http://localhost:11434/v1">Ollama</button><button type="button" data-preset="http://localhost:1234/v1">LM Studio</button><button type="button" data-preset="http://localhost:8080/v1">llama.cpp</button></div></div><label class="field"><span id="key-label">API key${provider === 'custom' ? ' (optional)' : ''}</span><input class="input" type="password" name="apiKey" autocomplete="off" placeholder="${existing?.hasKey ? 'Leave blank to keep existing key' : 'Paste your API key'}"><span class="hint" id="key-hint">${keyHint(provider)}</span></label><label class="field">Model<div class="row"><input class="input grow" name="model" list="model-options" value="${e(existing?.model || '')}" placeholder="Choose or type model ID" required><button class="button" type="button" id="discover-models">Find models</button></div><datalist id="model-options"></datalist><span id="discovery-hint" class="hint">Use Find models to list available models, or enter an ID manually.</span></label><label class="field">Connection name (optional)<input class="input" name="label" value="${e(existing?.label || '')}" placeholder="e.g. Local Ollama"></label><div id="connect-error" class="error hidden"></div><div class="row" style="justify-content:flex-end"><button type="button" class="button ghost" id="back-models">Back</button><button type="submit" class="button primary">${icon('check')} Test &amp; connect</button></div><p class="small muted" style="margin:9px 0 0;text-align:right">Tests with a tiny model request (your provider's normal billing applies).</p></form>`,
   );
   const form = $('#connection-form', dialog);
@@ -1220,11 +1221,178 @@ function modelSetup(existing = null) {
   });
   $('#back-models', dialog).onclick = () => modelDialog();
 }
+
 function modelDialog() {
   showSettings(
+    'providers',
     `<h3 class="settings-section-title">Providers</h3><div class="settings-section-label">Model API keys</div>${state.connections.connections.map((c) => `<div class="settings-provider-row"><div class="grow"><div class="provider-name">${e(c.label)}</div><div class="small muted truncate">${e(c.model)}</div></div>${c.id === state.connections.activeConnection ? '<span class="muted small">Active</span>' : button('Use', 'activate-model', { style: 'minor', data: { 'data-id': c.id } })}${ib('edit', 'edit-model', 'Edit connection', { 'data-id': c.id })}${ib('trash', 'delete-model', 'Remove connection', { 'data-id': c.id }, 'danger')}</div>`).join('')}<button class="settings-add-provider" data-action="add-model">${icon('plus')} Add a provider</button><div class="settings-rule"></div><p class="settings-note">Model keys stay in this installation. They are never included in exported projects.</p>`,
   );
 }
+
+function settingsData(subview = 'main', detailId = null) {
+  const p = state.project;
+  if (!p) {
+    modelDialog();
+    return;
+  }
+  if (subview === 'export' || subview === 'clear') {
+    const exporting = subview === 'export';
+    showSettings(
+      'data',
+      `<div class="between" style="margin-bottom:14px"><h3 class="settings-section-title" style="margin:0">${exporting ? 'Export project' : 'Clear selected data'}</h3>${button('Back', 'settings-data', { style: 'ghost minor', i: 'back' })}</div><p class="small muted">${exporting ? 'Choose which categories to include in the portable .learn file.' : 'Choose what to remove from this project. This cannot be undone.'}</p><form id="settings-data-form">${Object.entries(
+        categoryInfo,
+      )
+        .map(
+          ([key, [title, description]]) =>
+            `<label class="check"><input type="checkbox" name="category" value="${key}" ${exporting ? 'checked' : ''}><span><strong>${title}</strong><small>${description}</small></span></label>`,
+        )
+        .join(
+          '',
+        )}${exporting ? '<p class="notice small">Credentials are never included.</p>' : ''}<div id="form-error" class="error hidden" role="alert"></div><div class="row" style="justify-content:flex-end;margin-top:16px">${button('Cancel', 'settings-data', { style: 'ghost' })}<button type="submit" class="button ${exporting ? 'primary' : 'danger'}">${exporting ? 'Export .learn' : 'Clear selected data'}</button></div></form>`,
+    );
+    $('#settings-data-form', dialog).addEventListener(
+      'submit',
+      async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const categories = new FormData(form).getAll('category');
+        const error = $('#form-error', form);
+        const btn = $('button[type=submit]', form);
+        error.classList.add('hidden');
+        if (!categories.length) {
+          error.textContent = 'Select at least one category.';
+          error.classList.remove('hidden');
+          return;
+        }
+        btn.disabled = true;
+        try {
+          if (exporting) {
+            const exportUrl = purl(
+              `/export?include=${encodeURIComponent(categories.join(','))}`,
+            );
+            if (window.__ACCEL_DESKTOP__) {
+              const head = await fetch(exportUrl, { method: 'HEAD' });
+              if (!head.ok) {
+                const res = await fetch(exportUrl);
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.error || 'Export failed.');
+              }
+              const link = document.createElement('a');
+              link.href = exportUrl;
+              link.download = `${state.project.name}.learn`;
+              link.hidden = true;
+              dialog.appendChild(link);
+              link.click();
+              link.remove();
+            } else {
+              const res = await fetch(exportUrl);
+              if (!res.ok) {
+                const err = await res.json();
+                throw new Error(err.error || 'Export failed.');
+              }
+              const blob = await res.blob();
+              const link = document.createElement('a');
+              link.href = URL.createObjectURL(blob);
+              link.download = `${state.project.name}.learn`;
+              link.click();
+              setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+            }
+            settingsData('main');
+            toast('Project exported.');
+          } else {
+            applyProject(
+              await api(purl('/data'), {
+                method: 'POST',
+                data: { categories },
+              }),
+            );
+            render();
+            settingsData('main');
+            toast('Selected data cleared.');
+          }
+        } catch (err) {
+          error.textContent = errorMessage(err);
+          error.classList.remove('hidden');
+        } finally {
+          btn.disabled = false;
+        }
+      },
+    );
+    return;
+  }
+
+  if (subview === 'sessions') {
+    const curriculumIds = new Set(lessons().map((l) => l.id));
+    showSettings(
+      'data',
+      `<div class="between" style="margin-bottom:14px"><h3 class="settings-section-title" style="margin:0">Learning sessions</h3>${button('Back', 'settings-data', { style: 'ghost minor', i: 'back' })}</div><p class="small muted">Review or delete any session, including archived lessons removed from the curriculum.</p>${p.sessions.length ? p.sessions.map((s) => `<div class="file-row"><span class="file-icon">${icon('chat')}</span><button class="grow" data-action="view-session" data-id="${e(s.id)}" style="text-align:left;padding:0"><strong>${e(s.lessonTitle)}</strong><small>${s.mode === 'learn' ? 'Teaching' : 'Practice'} · ${e(dateLabel(s.updatedAt))}${curriculumIds.has(s.lessonId) ? '' : ' · Archived'}</small></button>${ib('trash', 'delete-session', 'Delete session', { 'data-id': s.id }, 'danger')}</div>`).join('') : '<p class="muted small">No learning sessions saved.</p>'}`,
+    );
+    return;
+  }
+
+  if (subview === 'view-session' && detailId) {
+    api(purl(`/sessions/${detailId}`))
+      .then((s) => {
+        showSettings(
+          'data',
+          `<div class="between" style="margin-bottom:14px"><h3 class="settings-section-title" style="margin:0">${e(s.lessonTitle)}</h3>${button('Back to sessions', 'manage-history', { style: 'ghost minor', i: 'back' })}</div>${s.messages.length ? s.messages.map((m) => messageHTML(m)).join('') : '<p class="muted small">This session is empty.</p>'}`,
+        );
+      })
+      .catch((err) => toast(errorMessage(err), true));
+    return;
+  }
+
+  if (subview === 'rename') {
+    showSettings(
+      'data',
+      `<div class="between" style="margin-bottom:14px"><h3 class="settings-section-title" style="margin:0">Rename project</h3>${button('Back', 'settings-data', { style: 'ghost minor', i: 'back' })}</div><form id="settings-rename-form">${field('Name', 'name', p.name, '', 'required maxlength="120"')}<div id="form-error" class="error hidden" role="alert"></div><div class="row" style="justify-content:flex-end;margin-top:16px">${button('Cancel', 'settings-data', { style: 'ghost' })}<button type="submit" class="button primary">Save</button></div></form>`,
+    );
+    $('#settings-rename-form', dialog).addEventListener(
+      'submit',
+      async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const name = new FormData(form).get('name');
+        try {
+          applyProject(
+            await api(purl(), { method: 'PATCH', data: { name } }),
+          );
+          await loadProjects();
+          render();
+          settingsData('main');
+          toast('Project renamed.');
+        } catch (err) {
+          $('#form-error', form).textContent = errorMessage(err);
+          $('#form-error', form).classList.remove('hidden');
+        }
+      },
+    );
+    return;
+  }
+
+  if (subview === 'delete-project') {
+    showSettings(
+      'data',
+      `<div class="between" style="margin-bottom:14px"><h3 class="settings-section-title" style="margin:0">Delete project</h3>${button('Back', 'settings-data', { style: 'ghost minor', i: 'back' })}</div><p class="small">Permanently delete “${e(p.name)}” and all its local data? Export a .learn file first if you want a backup.</p><div class="row" style="justify-content:flex-end;margin-top:20px">${button('Cancel', 'settings-data', { style: 'ghost' })}${button('Delete project', 'confirm-delete-project', { style: 'danger', i: 'trash' })}</div>`,
+    );
+    return;
+  }
+
+  showSettings(
+    'data',
+    `<div class="between" style="margin-bottom:10px"><h3 class="settings-section-title" style="margin:0">Data &amp; export</h3><div class="row">${button('Export .learn', 'export', { style: 'primary minor', i: 'export' })}${button('Clear data', 'clear-data', { style: 'minor', i: 'trash' })}</div></div><p class="settings-note" style="margin-bottom:10px">You own what Accel keeps. Export, reset, or remove any category of data.</p><div class="settings-data-list">${Object.entries(
+      categoryInfo,
+    )
+      .map(
+        ([key, [name, description, i]]) =>
+          `<div class="data-category">${icon(i)}<div class="grow"><h3>${name}</h3><p>${description}</p>${key === 'history' && p.sessions.length ? `<div style="margin-top:6px">${button('Manage sessions', 'manage-history', { style: 'minor', i: 'chat' })}</div>` : ''}</div><span class="small muted">${p.storage[key].files} ${p.storage[key].files === 1 ? 'file' : 'files'} · ${e(sizeLabel(p.storage[key].bytes))}</span></div>`,
+      )
+      .join(
+        '',
+      )}</div><div class="settings-rule" style="margin:14px 0"></div><div class="between" style="margin-bottom:8px"><div><strong class="small">${e(p.name)}</strong><div class="small muted">Created ${e(dateLabel(p.createdAt))}</div></div>${button('Rename', 'rename-project', { style: 'minor', i: 'edit' })}</div><div class="between" style="margin-top:10px"><span class="caps">Local folder</span>${button('Copy path', 'copy-folder', { style: 'ghost minor' })}</div><p class="mono small muted truncate" title="${e(p.folder)}" style="margin:4px 0 12px">${e(p.folder)}</p><div class="between" style="padding-top:12px;border-top:1px solid var(--border)"><div><strong class="small">Delete project</strong><div class="small muted">Remove this project and all files inside it.</div></div>${button('Delete project', 'delete-project', { style: 'danger minor', i: 'trash' })}</div>`,
+  );
+}
+
 function openModelPicker(target) {
   const control = target.closest('.model-control');
   const wasOpen = Boolean($('.model-popover', control));
@@ -1276,6 +1444,7 @@ function newProjectDialog() {
     { submit: 'Create project' },
   );
 }
+
 function projectDialog() {
   showDialog(
     'Projects',
@@ -1283,21 +1452,7 @@ function projectDialog() {
     `${button('Import .learn', 'import', { i: 'import' })}${button('New project', 'new-project', { i: 'folderPlus', style: 'primary' })}`,
   );
 }
-function newDraft(mode) {
-  if (!canNavigate()) return;
-  state.view = 'draft';
-  state.homeMode = mode;
-  state.session = null;
-  state.lessonId = null;
-  state.homeDraft = '';
-  state.selectedMaterials = [];
-  state.practiceNodes = [];
-  state.planVisible = false;
-  if (window.innerWidth < 680) state.collapsed = true;
-  hashLocation();
-  render();
-  $('#home-form textarea')?.focus();
-}
+
 async function openSession(sessionId) {
   if (!canNavigate()) return;
   const s = state.project.sessions.find((v) => v.id === sessionId);
@@ -1313,12 +1468,12 @@ async function openSession(sessionId) {
   state.answerChoice = '';
   state.confidence = 50;
   state.planVisible = false;
-  if (state.sessionFilter !== 'all') state.sessionFilter = s.mode;
   if (window.innerWidth < 680) state.collapsed = true;
   hashLocation();
   render();
-  scrollMessages(false);
+  scrollMessages();
 }
+
 function choosePracticeNodes() {
   if (!state.project) {
     projectDialog();
@@ -1326,7 +1481,7 @@ function choosePracticeNodes() {
   }
   const nodes = state.project.graph.nodes;
   showDialog(
-    'Pick nodes',
+    'Pick concepts to practice',
     nodes.length
       ? nodes
           .map(
@@ -1334,7 +1489,7 @@ function choosePracticeNodes() {
               `<label class="check"><input type="checkbox" name="practice-node" value="${e(n.id)}" ${state.practiceNodes.includes(n.id) ? 'checked' : ''}><span><strong>${e(n.title)}</strong><small>${e(n.statement)}</small></span></label>`,
           )
           .join('')
-      : '<p class="muted">No concepts in your knowledge graph yet.</p>',
+      : '<p class="muted">No concepts in your knowledge map yet.</p>',
     `<button class="button primary" type="button" id="apply-practice-nodes">Done</button>`,
     true,
   );
@@ -1346,6 +1501,7 @@ function choosePracticeNodes() {
     render();
   };
 }
+
 async function startLessonSession(lessonId, mode, message, materialIds = []) {
   state.lessonId = lessonId;
   state.mode = mode;
@@ -1358,7 +1514,6 @@ async function startLessonSession(lessonId, mode, message, materialIds = []) {
   state.planVisible = false;
   state.homeDraft = '';
   state.practiceNodes = [];
-  if (state.sessionFilter !== 'all') state.sessionFilter = mode;
   const lesson = selectedLesson();
   if (lesson) state.folded.delete(lesson.moduleId);
   if (window.innerWidth < 680) state.collapsed = true;
@@ -1367,6 +1522,7 @@ async function startLessonSession(lessonId, mode, message, materialIds = []) {
   render();
   await turn(message);
 }
+
 async function startTopic(raw) {
   if (state.busy) {
     toast('Still working on the last reply. Wait for it or press Stop.', true);
@@ -1402,7 +1558,7 @@ async function startTopic(raw) {
   if (!state.project) {
     formDialog(
       'Create a learning project',
-      `<p>Every session belongs to an independent project.</p>${field('Project name', 'name', topic.slice(0, 120), 'e.g. Linear Algebra', 'required maxlength="120"')}${field('First lesson', 'title', topic.slice(0, 300), 'Topic', 'required maxlength="300"')}`,
+      `<p class="small muted">Every session belongs to a project.</p>${field('Project name', 'name', topic.slice(0, 120), 'e.g. Linear Algebra', 'required maxlength="120"')}${field('First lesson', 'title', topic.slice(0, 300), 'Topic', 'required maxlength="300"')}`,
       async (values) => {
         const p = await api('/api/projects', {
           method: 'POST',
@@ -1431,8 +1587,8 @@ async function startTopic(raw) {
   }
   const modules = state.project.curriculum;
   formDialog(
-    'Add topic to curriculum',
-    `<p>Choose where this session belongs in your project.</p>${field('Lesson title', 'title', topic.slice(0, 300), 'Topic', 'required maxlength="300"')}<label class="field">Module<select name="module">${modules.map((m) => `<option value="${e(m.id)}">${e(m.title)}</option>`).join('')}<option value="new">New module</option></select></label><div id="new-module-field" ${modules.length ? 'class="hidden"' : ''}>${field('New module name', 'moduleName', 'Topics', 'Module name', 'maxlength="300"')}</div><label class="field" id="topic-position">Position<select name="after"><option value="end">At end</option></select></label>`,
+    'Start new topic',
+    `${field('Lesson title', 'title', topic.slice(0, 300), 'Topic', 'required maxlength="300"')}<label class="field">Module<select name="module">${modules.map((m, i) => `<option value="${e(m.id)}" ${i === modules.length - 1 ? 'selected' : ''}>${e(m.title)}</option>`).join('')}<option value="new">New module</option></select></label><div id="new-module-field" ${modules.length ? 'class="hidden"' : ''}>${field('New module name', 'moduleName', 'Topics', 'Module name', 'maxlength="300"')}</div>`,
     async (values) => {
       const curriculum = curriculumCopy();
       let target = curriculum.find((m) => m.id === values.get('module'));
@@ -1442,50 +1598,32 @@ async function startTopic(raw) {
         target = { title, lessons: [] };
         curriculum.push(target);
       }
-      const lesson = { title: values.get('title') },
-        after = values.get('after');
-      const idx =
-        after === 'start'
-          ? 0
-          : after === 'end'
-            ? target.lessons.length
-            : target.lessons.findIndex((l) => l.id === after) + 1;
-      target.lessons.splice(idx, 0, lesson);
+      target.lessons.push({ title: values.get('title') });
       const moduleIdx = curriculum.indexOf(target);
+      const lessonIdx = target.lessons.length - 1;
       const saved = await api(purl('/curriculum'), {
         method: 'PUT',
         data: { curriculum },
       });
       applyProject(saved);
       await startLessonSession(
-        saved.curriculum[moduleIdx].lessons[idx].id,
+        saved.curriculum[moduleIdx].lessons[lessonIdx].id,
         mode,
         message,
         materials,
       );
     },
-    { submit: 'Add & start' },
+    { submit: 'Start' },
   );
   const form = $('#modal-form', dialog);
-  const updatePositions = () => {
-    const module = modules.find((m) => m.id === form.elements.module.value);
-    $('#new-module-field', dialog).classList.toggle('hidden', Boolean(module));
-    $('#topic-position', dialog).classList.toggle('hidden', !module);
-    form.elements.after.innerHTML =
-      '<option value="end">At end</option><option value="start">At beginning</option>' +
-      (module?.lessons || [])
-        .map((l) => `<option value="${e(l.id)}">After ${e(l.title)}</option>`)
-        .join('');
+  const toggleModuleField = () => {
+    const isNew = !modules.some((m) => m.id === form.elements.module.value);
+    $('#new-module-field', dialog).classList.toggle('hidden', !isNew);
   };
-  form.elements.module.addEventListener('change', updatePositions);
-  updatePositions();
+  form.elements.module.addEventListener('change', toggleModuleField);
+  toggleModuleField();
 }
-function sessionOptions() {
-  showDialog(
-    'Session options',
-    `<div class="stack">${button('New session', 'new-session', { i: 'plus' })}${button(state.project.progress[state.lessonId] === 'complete' ? 'Lesson complete' : 'Mark complete', 'progress', { i: 'flag' })}${button(state.mode === 'learn' ? 'Switch to practice' : 'Switch to teaching', 'mode', { i: state.mode === 'learn' ? 'dumbbell' : 'book', data: { 'data-mode': state.mode === 'learn' ? 'practice' : 'learn' } })}${state.session ? button('Delete session', 'delete-session', { i: 'trash', style: 'danger', data: { 'data-id': state.session.id } }) : ''}</div>`,
-  );
-}
+
 function chooseMaterials() {
   const p = state.project;
   if (!p) {
@@ -1513,77 +1651,7 @@ function chooseMaterials() {
     render();
   };
 }
-function categoriesDialog(type) {
-  const exporting = type === 'export';
-  formDialog(
-    exporting ? 'Export project' : 'Clear selected data',
-    `<p>${exporting ? 'Choose which categories to include in the portable .learn file.' : 'Choose exactly what to remove from this project. This cannot be undone.'}</p>${Object.entries(
-      categoryInfo,
-    )
-      .map(
-        ([key, [title, description]]) =>
-          `<label class="check"><input type="checkbox" name="category" value="${key}" ${exporting ? 'checked' : ''}><span><strong>${title}</strong><small>${description}</small></span></label>`,
-      )
-      .join(
-        '',
-      )}${exporting ? '<p class="notice small">Credentials are never included. You can share only curriculum and materials to give someone a fresh start.</p>' : ''}`,
-    async (values) => {
-      const categories = values.getAll('category');
-      if (!categories.length) throw new Error('Select at least one category.');
-      if (exporting) {
-        const exportUrl = purl(
-          `/export?include=${encodeURIComponent(categories.join(','))}`,
-        );
-        if (window.__MINILEARN_DESKTOP__) {
-          const head = await fetch(exportUrl, { method: 'HEAD' });
-          if (!head.ok) {
-            const res = await fetch(exportUrl);
-            const error = await res.json().catch(() => ({}));
-            throw new Error(error.error || 'Export failed.');
-          }
-          const link = document.createElement('a');
-          link.href = exportUrl;
-          link.download = `${state.project.name}.learn`;
-          link.hidden = true;
-          (dialog.open ? dialog : document.body).appendChild(link);
-          link.click();
-          link.remove();
-          toast('Project exported.');
-          return;
-        }
-        const res = await fetch(exportUrl);
-        if (!res.ok) {
-          const error = await res.json();
-          throw new Error(error.error || 'Export failed.');
-        }
-        const blob = await res.blob();
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
-        link.download = `${state.project.name}.learn`;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-        toast('Project exported.');
-      } else {
-        applyProject(
-          await api(purl('/data'), { method: 'POST', data: { categories } }),
-        );
-        render();
-        toast('Selected data cleared.');
-      }
-    },
-    {
-      submit: exporting ? 'Export .learn' : 'Clear selected data',
-      danger: !exporting,
-    },
-  );
-}
-function historyDialog() {
-  const curriculumIds = new Set(lessons().map((l) => l.id));
-  showDialog(
-    'Learning sessions',
-    `<p class="small muted">Review or delete any session, including sessions from lessons removed from the curriculum.</p>${state.project.sessions.length ? state.project.sessions.map((s) => `<div class="file-row"><span class="file-icon">${icon('chat')}</span><button class="grow" data-action="view-session" data-id="${e(s.id)}" style="text-align:left;padding:0"><strong>${e(s.lessonTitle)}</strong><small>${s.mode === 'learn' ? 'Learn' : 'Practice'} · ${e(dateLabel(s.updatedAt))}${curriculumIds.has(s.lessonId) ? '' : ' · Archived lesson'}</small></button>${ib('trash', 'delete-session', 'Delete session', { 'data-id': s.id }, 'danger')}</div>`).join('') : '<p class="muted">No learning sessions saved.</p>'}`,
-  );
-}
+
 async function makeSession() {
   const session = await api(purl('/sessions'), {
     method: 'POST',
@@ -1596,6 +1664,7 @@ async function makeSession() {
   render();
   return session;
 }
+
 async function turn(message, draftText = message) {
   if (state.busy) {
     toast('Still working on the last reply. Wait for it or press Stop.', true);
@@ -1640,6 +1709,7 @@ async function turn(message, draftText = message) {
     $('#lesson-form textarea')?.focus();
   }
 }
+
 async function plan(message) {
   if (state.busy) {
     toast('Still working on the last reply. Wait for it or press Stop.', true);
@@ -1669,11 +1739,12 @@ async function plan(message) {
     $('#planner-form textarea')?.focus();
   }
 }
+
 async function deleteGraphNode(id) {
   const node = state.project.graph.nodes.find((n) => n.id === id);
   if (!node) return;
   confirmDialog(
-    'Delete knowledge concept',
+    'Delete concept',
     `Remove “${node.title}” and its connections from the knowledge map?`,
     async () => {
       applyProject(await api(purl(`/graph/${id}`), { method: 'DELETE' }));
@@ -1683,6 +1754,7 @@ async function deleteGraphNode(id) {
     },
   );
 }
+
 async function uploadFiles(files, attach = false) {
   if (!state.project) {
     projectDialog();
@@ -1749,10 +1821,21 @@ document.addEventListener('submit', (event) => {
     );
   }
 });
+
 document.addEventListener('input', (event) => {
   if (event.target.id === 'session-search') {
     state.sidebarQuery = event.target.value;
     $('#sidebar-rows').innerHTML = sessionRows();
+    const box = event.target.closest('.session-search-box');
+    const clear = box?.querySelector('[data-action="clear-sidebar-search"]');
+    if (state.sidebarQuery && !clear) {
+      box.insertAdjacentHTML(
+        'beforeend',
+        ib('close', 'clear-sidebar-search', 'Clear search'),
+      );
+    } else if (!state.sidebarQuery && clear) {
+      clear.remove();
+    }
   }
   if (event.target.closest('#home-form') && event.target.name === 'topic') {
     state.homeDraft = event.target.value;
@@ -1773,10 +1856,18 @@ document.addEventListener('input', (event) => {
   if (event.target.closest('#planner-form') && event.target.name === 'message')
     state.plannerDraft = event.target.value;
 });
+
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && $('.model-popover')) {
-    $$('.model-popover').forEach((p) => p.remove());
-    return;
+  if (event.key === 'Escape') {
+    if ($('.model-popover')) {
+      $$('.model-popover').forEach((p) => p.remove());
+      return;
+    }
+    if (state.planVisible) {
+      state.planVisible = false;
+      render();
+      return;
+    }
   }
   if (
     event.key === 'Enter' &&
@@ -1793,6 +1884,7 @@ document.addEventListener('keydown', (event) => {
     }
   }
 });
+
 document.addEventListener('change', async (event) => {
   try {
     if (
@@ -1817,12 +1909,13 @@ document.addEventListener('change', async (event) => {
       );
       state.draft = '';
       render();
-      scrollMessages(false);
+      scrollMessages();
     }
   } catch (err) {
     toast(errorMessage(err), true);
   }
 });
+
 $('#import-file').addEventListener('change', async (event) => {
   const file = event.target.files[0];
   event.target.value = '';
@@ -1839,6 +1932,7 @@ $('#import-file').addEventListener('change', async (event) => {
     toast(errorMessage(err), true);
   }
 });
+
 $('#material-file').addEventListener('change', (event) => {
   const files = [...event.target.files];
   event.target.value = '';
@@ -1847,6 +1941,7 @@ $('#material-file').addEventListener('change', (event) => {
   if (files.length)
     uploadFiles(files, attach).catch((err) => toast(errorMessage(err), true));
 });
+
 document.addEventListener('dragover', (event) => {
   const zone = event.target.closest(
     '#dropzone,[data-drop-composer],.home-workspace',
@@ -1873,20 +1968,22 @@ document.addEventListener('drop', (event) => {
     );
   }
 });
+
 document.addEventListener('click', async (event) => {
   if (!event.target.closest('.model-control'))
     $$('.model-popover').forEach((p) => p.remove());
+  if (
+    state.planVisible &&
+    !event.target.closest('.session-plan') &&
+    !event.target.closest('[data-action="toggle-plan"]')
+  ) {
+    state.planVisible = false;
+    render();
+  }
   const target = event.target.closest('[data-action]');
   if (!target) return;
-  const {
-    action,
-    id,
-    view,
-    module: moduleId,
-    after,
-    direction,
-    mode,
-  } = target.dataset;
+  const { action, id, view, module: moduleId, after, direction, mode, tab } =
+    target.dataset;
   try {
     switch (action) {
       case 'close-dialog':
@@ -1909,7 +2006,7 @@ document.addEventListener('click', async (event) => {
         if (canNavigate()) {
           state.graph.view = 'graph';
           state.graph.fit = true;
-          go('overview');
+          go('graph');
         }
         break;
       case 'new-project':
@@ -1926,42 +2023,32 @@ document.addEventListener('click', async (event) => {
         closeDialog();
         go(view);
         break;
+      case 'curriculum-tab':
+        if (canNavigate()) {
+          state.curriculumTab = tab === 'plan' ? 'plan' : 'outline';
+          render();
+        }
+        break;
       case 'lesson':
         closeDialog();
-        await selectLesson(id, mode || 'learn');
+        await selectLesson(id, mode || null);
         break;
-      case 'open-session':
-        await openSession(id);
-        break;
-      case 'draft':
-        newDraft(mode);
+      case 'clear-sidebar-search':
+        state.sidebarQuery = '';
+        render();
         break;
       case 'home-mode':
         state.homeMode = mode;
         render();
         break;
-      case 'session-filter':
-        state.sessionFilter = mode;
-        render();
-        break;
       case 'practice-nodes':
         choosePracticeNodes();
-        break;
-      case 'graph-materials':
-        if (state.project) {
-          state.attachUpload = false;
-          $('#material-file').click();
-        } else projectDialog();
         break;
       case 'toggle-plan':
         state.planVisible = !state.planVisible;
         render();
         break;
-      case 'session-options':
-        sessionOptions();
-        break;
       case 'mode':
-        closeDialog();
         await selectLesson(state.lessonId, mode);
         break;
       case 'toggle-sidebar':
@@ -1977,8 +2064,7 @@ document.addEventListener('click', async (event) => {
         modelDialog();
         break;
       case 'settings-data':
-        closeDialog();
-        go('data');
+        settingsData('main');
         break;
       case 'model-picker':
         openModelPicker(target);
@@ -2004,18 +2090,22 @@ document.addEventListener('click', async (event) => {
         render();
         toast('Model switched.');
         break;
-      case 'delete-model':
-        confirmDialog(
-          'Remove connection',
-          'Remove this model connection and its locally stored API key?',
-          async () => {
-            state.connections = await api(`/api/connections/${id}`, {
-              method: 'DELETE',
-            });
-            render();
-          },
-          'Remove',
+      case 'delete-model': {
+        const c = state.connections.connections.find((x) => x.id === id);
+        if (!c) break;
+        showSettings(
+          'providers',
+          `<div class="between" style="margin-bottom:14px"><h3 class="settings-section-title" style="margin:0">Remove connection</h3>${button('Back', 'models', { style: 'ghost minor', i: 'back' })}</div><p class="small">Remove “${e(c.label)}” (${e(c.model)}) and its locally stored API key?</p><div class="row" style="justify-content:flex-end;margin-top:20px">${button('Cancel', 'models', { style: 'ghost' })}${button('Remove', 'confirm-delete-model', { style: 'danger', i: 'trash', data: { 'data-id': c.id } })}</div>`,
         );
+        break;
+      }
+      case 'confirm-delete-model':
+        state.connections = await api(`/api/connections/${id}`, {
+          method: 'DELETE',
+        });
+        render();
+        modelDialog();
+        toast('Connection removed.');
         break;
       case 'add-module':
         moduleDialog();
@@ -2079,6 +2169,7 @@ document.addEventListener('click', async (event) => {
         break;
       case 'apply-proposal':
         applyProject(await api(purl('/planner/apply'), { method: 'POST' }));
+        state.curriculumTab = 'outline';
         render();
         toast('Curriculum updated.');
         break;
@@ -2100,7 +2191,6 @@ document.addEventListener('click', async (event) => {
         break;
       case 'new-session':
         if (canNavigate()) {
-          closeDialog();
           await makeSession();
           state.draft = '';
           state.answerChoice = '';
@@ -2122,48 +2212,57 @@ document.addEventListener('click', async (event) => {
           operation.controller.abort();
         }
         break;
-      case 'progress': {
-        const status = state.project.progress[state.lessonId];
-        formDialog(
-          'Lesson progress',
-          `<p>Choose how this lesson should be marked.</p><label class="field">Status<select name="status"><option value="none" ${!status ? 'selected' : ''}>Not started</option><option value="started" ${status === 'started' ? 'selected' : ''}>In progress</option><option value="complete" ${status === 'complete' ? 'selected' : ''}>Complete</option></select></label>`,
-          async (values) => {
-            applyProject(
-              await api(purl(`/progress/${state.lessonId}`), {
-                method: 'PUT',
-                data: {
-                  status:
-                    values.get('status') === 'none'
-                      ? null
-                      : values.get('status'),
-                },
-              }),
-            );
-            render();
-          },
+      case 'toggle-complete': {
+        const current = state.project.progress[state.lessonId];
+        const nextStatus =
+          current === 'complete'
+            ? state.session?.messages.length
+              ? 'started'
+              : null
+            : 'complete';
+        applyProject(
+          await api(purl(`/progress/${state.lessonId}`), {
+            method: 'PUT',
+            data: { status: nextStatus },
+          }),
         );
+        render();
         break;
       }
-      case 'delete-session':
-        confirmDialog(
-          'Delete learning session',
-          'Delete this conversation and knowledge claims derived exclusively from it? Saved study notes are kept.',
-          async () => {
-            applyProject(
-              await api(purl(`/sessions/${id}`), { method: 'DELETE' }),
-            );
-            if (state.view === 'lesson') {
-              state.session = null;
-              await selectLesson(state.lessonId, state.mode);
-            } else {
-              render();
-              toast('Session deleted.');
-            }
-          },
-        );
+      case 'delete-session': {
+        const inSettings = dialog.open;
+        const doDelete = async () => {
+          applyProject(await api(purl(`/sessions/${id}`), { method: 'DELETE' }));
+          if (inSettings) {
+            render();
+            settingsData('sessions');
+            toast('Session deleted.');
+          } else if (state.view === 'lesson') {
+            state.session = null;
+            await selectLesson(state.lessonId, state.mode);
+            toast('Session deleted.');
+          } else {
+            render();
+            toast('Session deleted.');
+          }
+        };
+        if (inSettings) {
+          await doDelete();
+        } else {
+          confirmDialog(
+            'Delete learning session',
+            'Delete this conversation and knowledge claims derived exclusively from it? Saved study notes are kept.',
+            doDelete,
+          );
+        }
         break;
+      }
       case 'manage-history':
-        historyDialog();
+        settingsData('sessions');
+        break;
+      case 'view-archived-session':
+      case 'view-session':
+        settingsData('view-session', id);
         break;
       case 'delete-exchange':
         confirmDialog(
@@ -2179,18 +2278,6 @@ document.addEventListener('click', async (event) => {
           },
         );
         break;
-      case 'view-session': {
-        const s = await api(purl(`/sessions/${id}`));
-        showDialog(
-          s.lessonTitle,
-          s.messages.length
-            ? s.messages.map((m) => messageHTML(m)).join('')
-            : '<p class="muted">This session is empty.</p>',
-          button('Back to sessions', 'manage-history', { i: 'back' }),
-          true,
-        );
-        break;
-      }
       case 'copy-folder':
         await navigator.clipboard.writeText(state.project.folder);
         toast('Folder path copied.');
@@ -2271,65 +2358,45 @@ document.addEventListener('click', async (event) => {
         );
         break;
       case 'export':
-        categoriesDialog('export');
+        settingsData('export');
         break;
       case 'clear-data':
-        categoriesDialog('clear');
+        settingsData('clear');
         break;
       case 'rename-project':
-        formDialog(
-          'Rename project',
-          field(
-            'Name',
-            'name',
-            state.project.name,
-            '',
-            'required maxlength="120"',
-          ),
-          async (v) => {
-            applyProject(
-              await api(purl(), {
-                method: 'PATCH',
-                data: { name: v.get('name') },
-              }),
-            );
-            render();
-          },
-        );
+        settingsData('rename');
         break;
       case 'delete-project':
-        confirmDialog(
-          'Delete project',
-          `Permanently delete “${state.project.name}” and all its local data? Export a .learn file first if you want a backup.`,
-          async () => {
-            await api(purl(), { method: 'DELETE' });
-            state.project = null;
-            state.view = 'overview';
-            state.session = null;
-            state.lessonId = null;
-            state.selectedMaterials = [];
-            state.practiceNodes = [];
-            state.homeDraft = '';
-            state.sidebarQuery = '';
-            state.graph = {
-              query: '',
-              lesson: '',
-              view: 'graph',
-              selected: null,
-              zoom: 1,
-              x: 0,
-              y: 0,
-              fit: true,
-            };
-            await loadProjects();
-            if (state.projects.length) await openProject(state.projects[0].id);
-            else {
-              hashLocation();
-              render();
-            }
-          },
-          'Delete project',
-        );
+        settingsData('delete-project');
+        break;
+      case 'confirm-delete-project':
+        await api(purl(), { method: 'DELETE' });
+        closeDialog();
+        state.project = null;
+        state.view = 'graph';
+        state.session = null;
+        state.lessonId = null;
+        state.selectedMaterials = [];
+        state.practiceNodes = [];
+        state.homeDraft = '';
+        state.sidebarQuery = '';
+        state.graph = {
+          query: '',
+          lesson: '',
+          view: 'graph',
+          selected: null,
+          zoom: 1,
+          x: 0,
+          y: 0,
+          fit: true,
+        };
+        await loadProjects();
+        if (state.projects.length) await openProject(state.projects[0].id);
+        else {
+          hashLocation();
+          render();
+        }
+        toast('Project deleted.');
         break;
       case 'clear-graph':
         confirmDialog(
@@ -2356,7 +2423,7 @@ async function boot() {
     if (parts[0] && state.projects.some((p) => p.id === parts[0]))
       await openProject(
         parts[0],
-        parts[1] || 'overview',
+        parts[1] || 'graph',
         parts[2],
         parts[3],
         parts[4],
@@ -2364,7 +2431,7 @@ async function boot() {
     else if (state.projects.length) await openProject(state.projects[0].id);
     else render();
   } catch (err) {
-    root.innerHTML = `<div class="boot"><span class="wordmark">minilearn</span><p>${e(errorMessage(err))}</p><button class="button" id="retry-boot">Try again</button></div>`;
+    root.innerHTML = `<div class="boot"><span class="wordmark">Accel</span><p>${e(errorMessage(err))}</p><button class="button" id="retry-boot">Try again</button></div>`;
     $('#retry-boot').onclick = boot;
   }
 }

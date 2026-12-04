@@ -1,4 +1,4 @@
-name: Check minilearn
+name: Check Accel
 on:
   push:
   pull_request:
@@ -33,14 +33,14 @@ jobs:
       - run: node scripts/prepare-tauri-assets.mjs
       - run: cargo test --manifest-path src-tauri/Cargo.toml
   release:
-    name: Publish minilearn release
+    name: Publish Accel release
     needs: [test, rust-test]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: macos-latest
     permissions:
       contents: write
     concurrency:
-      group: minilearn-release-${{ github.repository }}
+      group: accel-release-${{ github.repository }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -110,7 +110,7 @@ jobs:
         run: |
           set -euo pipefail
           for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            app="src-tauri/target/$target/release/bundle/macos/minilearn.app"
+            app="src-tauri/target/$target/release/bundle/macos/Accel.app"
             codesign --force --sign - "$app"
             codesign --verify --deep --strict "$app"
           done
@@ -121,17 +121,17 @@ jobs:
           set -euo pipefail
           assets_dir="$RUNNER_TEMP/release-assets"
           mkdir -p "$assets_dir"
-          bash scripts/package-release.sh "$assets_dir/minilearn.zip" "$GITHUB_SHA"
+          bash scripts/package-release.sh "$assets_dir/accel.zip" "$GITHUB_SHA"
           package_arch() {
             local target="$1" suffix="$2"
-            local app="src-tauri/target/$target/release/bundle/macos/minilearn.app"
-            local dmg="$assets_dir/minilearn-mac-$suffix.dmg"
+            local app="src-tauri/target/$target/release/bundle/macos/Accel.app"
+            local dmg="$assets_dir/accel-mac-$suffix.dmg"
             if bash scripts/create-dmg.sh "$app" "$dmg"; then
               return 0
             fi
             # Still ship something openable if the image never succeeds.
             echo "::warning::Could not create the $suffix .dmg; packaging the app bundle as a zip instead."
-            ditto -c -k --sequesterRsrc --keepParent "$app" "$assets_dir/minilearn-mac-$suffix.zip"
+            ditto -c -k --sequesterRsrc --keepParent "$app" "$assets_dir/accel-mac-$suffix.zip"
           }
           package_arch aarch64-apple-darwin apple-silicon
           package_arch x86_64-apple-darwin intel
@@ -161,7 +161,7 @@ jobs:
             echo "No release assets were packaged." >&2
             exit 1
           fi
-          notes="Tested main build. Download the Mac .dmg for Apple Silicon or Intel, or minilearn.zip to run from source. Commit: $GITHUB_SHA."
+          notes="Tested main build. Download the Mac .dmg for Apple Silicon or Intel, or accel.zip to run from source. Commit: $GITHUB_SHA."
           if gh release view "$tag" >/dev/null 2>&1; then
             # A retry can finish a draft or missing upload without replacing
             # the contents of a previously published release.
@@ -178,7 +178,7 @@ jobs:
           else
             gh release create "$tag" "${assets[@]}" \
               --target "$GITHUB_SHA" \
-              --title "minilearn (${GITHUB_SHA:0:7})" \
+              --title "Accel (${GITHUB_SHA:0:7})" \
               --notes "$notes" \
               --latest
           fi

@@ -34,7 +34,7 @@ const PROVIDERS: [(&str, &str, &str); 6] = [
     ("custom", "OpenAI-compatible", "http://localhost:11434/v1"),
 ];
 
-const USER_AGENT_VALUE: &str = "minilearn/0.1.0";
+const USER_AGENT_VALUE: &str = "accel/0.1.0";
 const DISCOVER_TIMEOUT_MS: u64 = 20_000;
 const GENERATE_TIMEOUT_MS: u64 = 180_000;
 
@@ -985,7 +985,7 @@ mod tests {
     }
 
     fn temp_dir(label: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("minilearn-{label}-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("accel-{label}-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -1257,7 +1257,7 @@ mod tests {
                 assert_eq!(req.header("authorization"), Some("Bearer fake-key"));
                 assert!(req
                     .header("user-agent")
-                    .is_some_and(|ua| ua.starts_with("minilearn/")));
+                    .is_some_and(|ua| ua.starts_with("accel/")));
                 match req.header("x-opencode-session") {
                     None => {
                         return (

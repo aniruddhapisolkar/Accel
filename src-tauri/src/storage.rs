@@ -299,11 +299,11 @@ pub struct LearnArchive {
     pub files: Vec<ArchiveFile>,
 }
 
-/// Resolves the storage root: `MINILEARN_DATA_DIR` if non-empty, else
-/// `app_support_dir` if provided, else `~/Library/Application Support/minilearn`
+/// Resolves the storage root: `ACCEL_DATA_DIR` if non-empty, else
+/// `app_support_dir` if provided, else `~/Library/Application Support/Accel`
 /// (or platform data dir) falling back to `./data`.
 pub fn resolve_data_root(app_support_dir: Option<&Path>) -> PathBuf {
-    if let Ok(env_dir) = std::env::var("MINILEARN_DATA_DIR") {
+    if let Ok(env_dir) = std::env::var("ACCEL_DATA_DIR") {
         if !env_dir.trim().is_empty() {
             return resolve_path(Path::new(&env_dir));
         }
@@ -312,14 +312,14 @@ pub fn resolve_data_root(app_support_dir: Option<&Path>) -> PathBuf {
         return resolve_path(dir);
     }
     if let Some(data_dir) = dirs::data_dir() {
-        return resolve_path(&data_dir.join("minilearn"));
+        return resolve_path(&data_dir.join("Accel"));
     }
     if let Some(home) = dirs::home_dir() {
         return resolve_path(
             &home
                 .join("Library")
                 .join("Application Support")
-                .join("minilearn"),
+                .join("Accel"),
         );
     }
     resolve_path(Path::new("./data"))
@@ -1370,8 +1370,10 @@ impl Storage {
         let Some(obj) = archive.as_object() else {
             return Err(AppError::bad_request("This is not a supported .learn file."));
         };
-        if obj.get("format").and_then(Value::as_str) != Some("minilearn")
-            || obj.get("version").and_then(Value::as_u64) != Some(VERSION as u64)
+        if !matches!(
+            obj.get("format").and_then(Value::as_str),
+            Some("accel" | "minilearn")
+        ) || obj.get("version").and_then(Value::as_u64) != Some(VERSION as u64)
         {
             return Err(AppError::bad_request("This is not a supported .learn file."));
         }
@@ -2170,7 +2172,7 @@ impl Project {
         }
 
         Ok(LearnArchive {
-            format: "minilearn".to_string(),
+            format: "accel".to_string(),
             version: VERSION,
             name: self.meta()?.name,
             exported_at: Some(now()),
@@ -2215,40 +2217,40 @@ mod tests {
     #[test]
     fn resolve_data_root_respects_env_override_and_fallback() {
         let _guard = ENV_LOCK.lock().unwrap();
-        let prev = std::env::var_os("MINILEARN_DATA_DIR");
-        let custom = TempDir::new("minilearn-custom-root");
-        let support = TempDir::new("minilearn-support-root");
+        let prev = std::env::var_os("ACCEL_DATA_DIR");
+        let custom = TempDir::new("accel-custom-root");
+        let support = TempDir::new("accel-support-root");
 
-        std::env::remove_var("MINILEARN_DATA_DIR");
+        std::env::remove_var("ACCEL_DATA_DIR");
         assert_eq!(
             resolve_data_root(Some(support.path())),
             resolve_path(support.path())
         );
 
         let fallback = resolve_data_root(None);
-        assert!(fallback.ends_with("minilearn"));
+        assert!(fallback.ends_with("Accel"));
 
-        std::env::set_var("MINILEARN_DATA_DIR", "");
+        std::env::set_var("ACCEL_DATA_DIR", "");
         assert_eq!(
             resolve_data_root(Some(support.path())),
             resolve_path(support.path())
         );
 
-        std::env::set_var("MINILEARN_DATA_DIR", custom.path());
+        std::env::set_var("ACCEL_DATA_DIR", custom.path());
         assert_eq!(
             resolve_data_root(Some(support.path())),
             resolve_path(custom.path())
         );
 
         match prev {
-            Some(v) => std::env::set_var("MINILEARN_DATA_DIR", v),
-            None => std::env::remove_var("MINILEARN_DATA_DIR"),
+            Some(v) => std::env::set_var("ACCEL_DATA_DIR", v),
+            None => std::env::remove_var("ACCEL_DATA_DIR"),
         }
     }
 
     #[test]
     fn outline_parsing_and_stable_curriculum_identities() {
-        let (_dir, s) = fixture("minilearn-outline");
+        let (_dir, s) = fixture("accel-outline");
         let p = s.create(Some("Linear Algebra")).unwrap();
         let outline = parse_outline(Some(
             "# Linear Algebra\n## Module 1: Vectors\n- Span\n- Basis\n## Module 2: Transformations\n- Eigenvectors",
@@ -2293,7 +2295,7 @@ mod tests {
 
     #[test]
     fn projects_independent_and_exports_round_trip_without_credentials() {
-        let (_dir, s) = fixture("minilearn-roundtrip");
+        let (_dir, s) = fixture("accel-roundtrip");
         let a = s.create(Some("Algebra")).unwrap();
         let b = s.create(Some("Mechanics")).unwrap();
 
@@ -2419,11 +2421,11 @@ mod tests {
 
     #[test]
     fn archive_validation_rejects_unsupported_paths_and_malformed_metadata() {
-        let (_dir, s) = fixture("minilearn-invalid-archive");
+        let (_dir, s) = fixture("accel-invalid-archive");
 
         let err1 = s
             .import(serde_json::json!({
-                "format": "minilearn",
+                "format": "accel",
                 "version": 1,
                 "name": "Invalid",
                 "files": [{ "path": "settings.json", "data": BASE64_STANDARD.encode(b"{}") }]
@@ -2434,7 +2436,7 @@ mod tests {
 
         let err2 = s
             .import(serde_json::json!({
-                "format": "minilearn",
+                "format": "accel",
                 "version": 1,
                 "name": "Invalid",
                 "files": [{
@@ -2450,7 +2452,7 @@ mod tests {
 
         let err3 = s
             .import(serde_json::json!({
-                "format": "minilearn",
+                "format": "accel",
                 "version": 1,
                 "name": "Unindexed",
                 "files": [{
@@ -2464,7 +2466,7 @@ mod tests {
 
         let err4 = s
             .import(serde_json::json!({
-                "format": "minilearn",
+                "format": "accel",
                 "version": 1,
                 "name": "BadURL",
                 "files": [{
@@ -2487,7 +2489,7 @@ mod tests {
 
     #[test]
     fn deleting_session_removes_only_exclusively_associated_graph_evidence() {
-        let (_dir, s) = fixture("minilearn-del-sess");
+        let (_dir, s) = fixture("accel-del-sess");
         let p = s.create(Some("Calculus")).unwrap();
         let lesson_id = p
             .save_curriculum(serde_json::json!([
@@ -2557,7 +2559,7 @@ mod tests {
 
     #[test]
     fn delete_exchange_cleans_paired_messages_and_evidence() {
-        let (_dir, s) = fixture("minilearn-del-exchange");
+        let (_dir, s) = fixture("accel-del-exchange");
         let p = s.create(Some("Topology")).unwrap();
         let lesson_id = p
             .save_curriculum(serde_json::json!([
@@ -2680,7 +2682,7 @@ mod tests {
 
     #[test]
     fn path_traversal_and_symlink_checks() {
-        let (_dir, s) = fixture("minilearn-security");
+        let (_dir, s) = fixture("accel-security");
         let p = s.create(Some("Security")).unwrap();
 
         assert!(p.file("").is_err());
@@ -2693,7 +2695,7 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::{symlink, PermissionsExt};
-            let target = TempDir::new("minilearn-symlink-target");
+            let target = TempDir::new("accel-symlink-target");
             fs::write(target.path().join("secret.txt"), "secret").unwrap();
             let link_path = p.dir().join("cache").join("leak.txt");
             symlink(target.path().join("secret.txt"), &link_path).unwrap();

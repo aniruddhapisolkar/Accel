@@ -109,7 +109,7 @@ function requestHeaders(c, conversationId) {
   } else if (c.provider === 'google') h['x-goog-api-key'] = c.apiKey;
   else if (c.apiKey) h.authorization = `Bearer ${c.apiKey}`;
   if (isOpenCode(c)) {
-    h['user-agent'] = 'minilearn/0.1.0';
+    h['user-agent'] = 'accel/0.1.0';
     // Opaque, stable within this connection and conversation; no learner data
     // or raw project identifiers need to be sent as routing metadata.
     h['x-opencode-session'] = `ses_${createHash('sha256')
