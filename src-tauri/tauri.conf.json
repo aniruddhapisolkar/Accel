@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "minilearn",
+  "productName": "Accel",
   "version": "0.1.0",
-  "identifier": "com.aniruddhapisolkar.minilearn",
+  "identifier": "com.aniruddhapisolkar.accel",
   "build": {
     "beforeDevCommand": "node scripts/prepare-tauri-assets.mjs",
     "beforeBuildCommand": "node scripts/prepare-tauri-assets.mjs",
@@ -20,7 +20,7 @@
     "targets": ["app", "dmg"],
     "category": "Education",
     "shortDescription": "A quiet, local-first learning workspace.",
-    "longDescription": "minilearn is a quiet, local-first learning workspace with a knowledge map, guided tutoring, and portable .learn archives.",
+    "longDescription": "Accel is a quiet, local-first learning workspace with a knowledge map, guided tutoring, and portable .learn archives.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

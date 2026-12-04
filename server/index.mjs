@@ -70,7 +70,7 @@ function json(res, value, status = 200) {
 function fail(res, error) {
   if (res.destroyed || res.headersSent) return;
   const status = error instanceof AppError ? error.status : 500;
-  if (status === 500) console.error('minilearn:', error.message);
+  if (status === 500) console.error('accel:', error.message);
   json(
     res,
     {
@@ -148,7 +148,7 @@ function streamAsset(url, res) {
   const file = path.join(ROOT, item[0]);
   if (!fs.existsSync(file))
     throw new AppError(
-      'An app asset is missing. Restart minilearn with npm start.',
+      'An app asset is missing. Restart Accel with npm start.',
       500,
     );
   res.writeHead(200, {
@@ -382,10 +382,10 @@ if (
     console.error('PORT must be between 1 and 65535.');
     process.exitCode = 1;
   } else {
-    const legacy = path.join(os.homedir(), '.minilearn');
+    const legacy = path.join(os.homedir(), '.accel');
     const portableProjects = path.join(DEFAULT_DATA_ROOT, 'projects');
     if (
-      !process.env.MINILEARN_DATA_DIR &&
+      !process.env.ACCEL_DATA_DIR &&
       (fs.existsSync(path.join(legacy, 'settings.json')) ||
         fs.existsSync(path.join(legacy, 'projects'))) &&
       !fs.existsSync(path.join(DEFAULT_DATA_ROOT, 'settings.json')) &&
@@ -393,12 +393,12 @@ if (
         fs.readdirSync(portableProjects).length === 0)
     ) {
       console.log(
-        `Previous minilearn data remains at ${legacy}. See the README to migrate it safely into this installation.`,
+        `Previous Accel data remains at ${legacy}. See the README to migrate it safely into this installation.`,
       );
     }
     createApp().listen(port, '127.0.0.1', () =>
       console.log(
-        `\n  minilearn  http://127.0.0.1:${port}\n  Data: ${DATA_ROOT}\n  Your learning, at your pace.\n`,
+        `\n  Accel  http://127.0.0.1:${port}\n  Data: ${DATA_ROOT}\n  Your learning, at your pace.\n`,
       ),
     );
   }

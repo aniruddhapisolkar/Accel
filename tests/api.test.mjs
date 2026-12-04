@@ -17,7 +17,7 @@ function close(server) {
 }
 
 test('complete API workflow: model setup, curriculum proposal, tutor, map, export and clear', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'minilearn-api-')),
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-api-')),
     storage = new Storage(dir);
   const seen = [];
   let hold = null;

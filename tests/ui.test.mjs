@@ -33,9 +33,8 @@ test('all interface typography uses the bundled monospaced font', () => {
 });
 
 // Exercise the real browser module against the real local API in a DOM.
-// This is an interaction test, not a browser layout or visual test.
-test('browser workflow: outline, quick model setup, tutor, map, AI insert, and data controls', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'minilearn-ui-'));
+test('browser workflow: simplified navigation, curriculum + AI planner, lesson controls, map, and settings data', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-ui-'));
   const model = http.createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
     if (req.url === '/v1/models') {
@@ -252,26 +251,20 @@ test('browser workflow: outline, quick model setup, tutor, map, AI insert, and d
   await import(
     `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
   );
-  await wait(() => heading('Knowledge graph'), 'graph home');
-  assert.equal($('.wordmark').textContent, 'minilearn');
+  await wait(() => heading('Knowledge map'), 'graph home');
+  assert.equal($('.wordmark').textContent, 'Accel');
   assert.equal($('.brand svg'), null);
   assert.ok($('.sidebar') && $('#home-form') && !$('.topbar'));
+  assert.equal($('.sidebar-doors'), null, 'no redundant top doors');
+  assert.equal($('.session-filter'), null, 'no sidebar mode filter');
   assert.equal($$('.sidebar [data-action="new-project"]').length, 1);
-  assert.equal($('.session-search-row .icon-button'), null);
   assert.equal(
     $('[data-action="toggle-web-search"]').getAttribute('aria-pressed'),
     'false',
   );
   click('[data-action="model-picker"]');
   assert.ok($('.model-picker-empty').textContent.includes('No models match'));
-  click('[data-action="home"]');
-  click('[data-action="draft"][data-mode="practice"]');
-  assert.ok(heading('New practice session'));
-  assert.equal(
-    $('#home-form textarea').placeholder,
-    'What do you want to practice?',
-  );
-  click('[data-action="home"]');
+
   click('[data-action="new-project"]');
   fill('#modal-form [name=name]', 'Linear Algebra');
   submit('#modal-form');
@@ -279,15 +272,12 @@ test('browser workflow: outline, quick model setup, tutor, map, AI insert, and d
     () => $('.workspace-project')?.textContent.includes('Linear Algebra'),
     'project created',
   );
-  assert.equal($$('.sidebar [data-action="new-project"]').length, 1);
-  const moduleShortcut = $('.session-search-row [data-action="add-module"]');
-  assert.ok(moduleShortcut);
-  assert.notEqual(
-    moduleShortcut.querySelector('svg').innerHTML,
-    $('.workspace-picker [data-action="new-project"] svg').innerHTML,
-  );
+  // Sidebar footer only shows Knowledge map, Curriculum, Materials, and Settings.
+  assert.equal($$('.project-nav .project-nav-row').length, 3);
+  assert.equal($('[data-view="data"]'), null);
+
   click('[data-view="curriculum"]');
-  await wait(() => heading('Curriculum'), 'curriculum page');
+  await wait(() => $('.window-title')?.textContent === 'Curriculum', 'curriculum page');
   click('[data-action="paste-outline"]');
   fill(
     '#modal-form [name=text]',
@@ -297,6 +287,7 @@ test('browser workflow: outline, quick model setup, tutor, map, AI insert, and d
   await wait(() => $('#replace-outline'), 'outline preview');
   click('#replace-outline');
   await wait(() => heading('Module 1: Vector spaces'), 'curriculum saved');
+
   click('[data-action="models"]');
   assert.ok($('.settings-rail') && $('.settings-content'));
   click('[data-action="add-model"]');
@@ -316,14 +307,16 @@ test('browser workflow: outline, quick model setup, tutor, map, AI insert, and d
   );
   submit('#connection-form');
   await wait(() => !$('#dialog').open, 'connection saved');
+
   const spanLink = $$('.lesson-link').find(
     (b) => $('.session-name', b)?.textContent.trim() === 'Span',
   );
   spanLink.click();
-  await wait(() => heading('Span'), 'lesson selected');
-  assert.equal($('.window-title').textContent, 'Span');
+  await wait(() => $('.window-title')?.textContent === 'Span', 'lesson selected');
   assert.ok($('.opening-composer'));
   assert.ok($('.model-pill').textContent.includes('local-test'));
+  assert.ok($('.topbar-mode'), 'direct Teaching/Practice toggle in header');
+  assert.ok($('[data-action="toggle-complete"]'), 'direct complete toggle');
   click('[data-action="toggle-web-search"]');
   assert.equal(
     $('[data-action="toggle-web-search"]').getAttribute('aria-pressed'),
@@ -357,9 +350,14 @@ test('browser workflow: outline, quick model setup, tutor, map, AI insert, and d
   );
   assert.ok($('.past-question'));
   assert.equal(searches, 1, 'no web request when search is off');
+  assert.ok($('#session-select'), 'session switcher visible in header');
+  assert.ok(
+    $('[data-action="toggle-complete"]').classList.contains('complete'),
+  );
   click('[data-action="toggle-plan"]');
   assert.ok($('.session-plan'));
   click('[data-action="toggle-plan"]');
+
   click('[data-view="graph"]');
   await wait(
     () => $('#graph-stat')?.textContent.includes('2 concepts · 1 connection'),
@@ -383,8 +381,11 @@ test('browser workflow: outline, quick model setup, tutor, map, AI insert, and d
   assert.ok($('.chains-table'));
   click('[data-graph="toggle-view"]');
   assert.ok($('#graph-canvas'));
+
+  // Curriculum and Plan with AI live in one unified Curriculum screen.
   click('[data-view="curriculum"]');
-  click('[data-view="planner"]');
+  click('[data-action="curriculum-tab"][data-tab="plan"]');
+  assert.ok($('#planner-form'));
   click('[data-action="toggle-web-search"]');
   fill('#planner-form textarea', 'Add linear independence after span.');
   submit('#planner-form');
@@ -400,16 +401,23 @@ test('browser workflow: outline, quick model setup, tutor, map, AI insert, and d
       ),
     'AI insertion applied',
   );
-  // Start directly from the original-style home dock, without an extra page.
+  // Lessons in Curriculum outline are directly clickable.
+  const basisBtn = $$('.edit-lesson-open').find((b) =>
+    b.textContent.includes('Basis'),
+  );
+  assert.ok(basisBtn);
+  basisBtn.click();
+  await wait(() => $('.window-title')?.textContent === 'Basis', 'open lesson from curriculum');
+
+  // Start directly from the Knowledge map home dock in Practice mode.
   click('[data-action="home"]');
   click('[data-action="home-mode"][data-mode="practice"]');
   fill('#home-form textarea', 'Composition of maps');
   submit('#home-form');
-  await wait(() => $('#topic-position'), 'topic placement dialog');
+  await wait(() => $('#modal-form select[name="module"]'), 'topic module dialog');
   const moduleSelect = $('#modal-form select[name="module"]');
   moduleSelect.selectedIndex = 1;
   moduleSelect.dispatchEvent(new w.Event('change', { bubbles: true }));
-  $('#modal-form select[name="after"]').value = 'start';
   submit('#modal-form');
   await wait(
     () =>
@@ -417,23 +425,31 @@ test('browser workflow: outline, quick model setup, tutor, map, AI insert, and d
       $('.question-dock'),
     'practice started from graph home',
   );
-  assert.ok($('.mode-indicator').textContent.includes('Practice'));
-  assert.equal($('.session-filter .active').textContent, 'Practice');
+  assert.ok(
+    $('.topbar-mode [data-mode="practice"]').classList.contains('active'),
+  );
   assert.equal(
-    $('.session-folder:last-child .session-name')?.textContent,
+    $('.session-folder:last-child .lesson-link:last-child .session-name')
+      ?.textContent,
     'Composition of maps',
   );
   assert.equal(decodeURIComponent(w.location.hash).split('/').length, 5);
+
   fill('#session-search', 'Composition');
   assert.equal($$('.session-name').length, 1);
-  fill('#session-search', '');
-  click('[data-view="data"]');
+  click('[data-action="clear-sidebar-search"]');
+  assert.ok($$('.session-name').length > 1);
+
+  // Data & export lives cleanly inside Settings.
+  click('[data-action="models"]');
+  click('[data-action="settings-data"]');
+  assert.ok($('.settings-content').textContent.includes('Export .learn'));
   click('[data-action="manage-history"]');
-  assert.ok(document.body.textContent.includes('Learning sessions'));
-  click('[data-action="close-dialog"]');
+  assert.ok($('.settings-content').textContent.includes('Learning sessions'));
+  click('[data-action="settings-data"]');
   click('[data-action="clear-data"]');
-  $('#modal-form [value=history]').checked = true;
-  submit('#modal-form');
+  $('#settings-data-form [value=history]').checked = true;
+  submit('#settings-data-form');
   await wait(
     () => $('#toast').textContent === 'Selected data cleared.',
     'history clear',

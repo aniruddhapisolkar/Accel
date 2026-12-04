@@ -9,7 +9,7 @@ export const DEFAULT_DATA_ROOT = fileURLToPath(
   new URL('../data/', import.meta.url),
 );
 export const DATA_ROOT = path.resolve(
-  process.env.MINILEARN_DATA_DIR || DEFAULT_DATA_ROOT,
+  process.env.ACCEL_DATA_DIR || DEFAULT_DATA_ROOT,
 );
 export const CATEGORIES = ['content', 'generated', 'history', 'cache'];
 const MAX_ARCHIVE = 100 * 1024 * 1024;
@@ -276,7 +276,7 @@ export class Storage {
   import(archive) {
     if (
       !archive ||
-      archive.format !== 'minilearn' ||
+      !['accel', 'minilearn'].includes(archive.format) ||
       archive.version !== VERSION ||
       !Array.isArray(archive.files)
     )
@@ -946,7 +946,7 @@ export class Project {
     if (selected.reduce((n, f) => n + f.bytes, 0) > MAX_ARCHIVE)
       throw new AppError('Export exceeds the 100 MB limit.');
     return {
-      format: 'minilearn',
+      format: 'accel',
       version: VERSION,
       name: this.meta().name,
       exportedAt: now(),

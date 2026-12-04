@@ -1078,7 +1078,7 @@ mod tests {
     }
 
     fn temp_dir(label: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("minilearn-{label}-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("accel-{label}-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

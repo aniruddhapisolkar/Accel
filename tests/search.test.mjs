@@ -157,7 +157,7 @@ test('search failure, empty results and cancellation are distinct', async (t) =>
 });
 
 test('model-directed search is opt-in, provider neutral, and stored with its response', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'minilearn-search-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-search-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const storage = new Storage(dir);
   const p = storage.create('Private project name');

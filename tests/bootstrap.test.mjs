@@ -6,7 +6,7 @@ import path from 'node:path';
 import { dependenciesReady, ensureDependencies } from '../server/bootstrap.mjs';
 
 test('first launch installs only production dependencies; later launches reuse them', (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'minilearn-bootstrap-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-bootstrap-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.copyFileSync(new URL('../package-lock.json', import.meta.url), path.join(root, 'package-lock.json'));
   const npm = path.join(root, 'fake-npm.mjs');
@@ -33,7 +33,7 @@ test('first launch installs only production dependencies; later launches reuse t
   ensureDependencies(root, npm);
   assert.ok(dependenciesReady(root));
   assert.deepEqual(installs(), [['ci', '--omit=dev', '--no-audit', '--no-fund']]);
-  // No development-only dependencies are required to start minilearn.
+  // No development-only dependencies are required to start Accel.
   assert.ok(!fs.existsSync(path.join(root, 'node_modules/jsdom')));
   ensureDependencies(root, npm);
   assert.equal(installs().length, 1);

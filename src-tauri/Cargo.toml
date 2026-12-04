@@ -1,5 +1,5 @@
 [package]
-name = "minilearn"
+name = "accel"
 version = "0.1.0"
 description = "A quiet, local-first learning workspace."
 authors = ["Aniruddha Pisolkar"]
@@ -7,7 +7,7 @@ license = "AGPL-3.0-only"
 edition = "2021"
 
 [lib]
-name = "minilearn_lib"
+name = "accel_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

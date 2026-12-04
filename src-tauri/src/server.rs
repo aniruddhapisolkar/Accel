@@ -115,7 +115,7 @@ fn apply_security_headers(headers: &mut HeaderMap) {
 fn error_response(err: AppError) -> Response {
     let status = StatusCode::from_u16(err.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let message = if status == StatusCode::INTERNAL_SERVER_ERROR {
-        eprintln!("minilearn: {}", err.message);
+        eprintln!("accel: {}", err.message);
         "Something went wrong. See the local server log.".to_string()
     } else {
         err.message
@@ -1083,7 +1083,7 @@ pub async fn start_server(
             let _ = shutdown_rx.await;
         });
         if let Err(err) = server.await {
-            eprintln!("minilearn server error: {err}");
+            eprintln!("accel server error: {err}");
         }
     });
 
@@ -1215,7 +1215,7 @@ mod tests {
 
     #[tokio::test]
     async fn complete_api_workflow_and_security() {
-        let tmp = TempDir::new("minilearn-server-test");
+        let tmp = TempDir::new("accel-server-test");
         let storage = Storage::new(&tmp.0).unwrap();
         let (provider_url, mock, mock_shutdown) = start_mock_provider().await;
         let (addr, server_shutdown) = start_server(storage).await.unwrap();

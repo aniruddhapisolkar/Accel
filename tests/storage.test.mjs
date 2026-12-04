@@ -13,15 +13,15 @@ import {
 } from '../server/storage.mjs';
 
 function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'minilearn-storage-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-storage-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   return new Storage(root);
 }
 
 test('default data directory is contained in the installation, independently of the working directory', (t) => {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'minilearn-cwd-'));
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-cwd-'));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
-  const { MINILEARN_DATA_DIR: _override, ...env } = process.env;
+  const { ACCEL_DATA_DIR: _override, ...env } = process.env;
   const source = `import { DATA_ROOT } from ${JSON.stringify(new URL('../server/storage.mjs', import.meta.url).href)}; process.stdout.write(DATA_ROOT);`;
   const resolveRoot = (environment) =>
     execFileSync(process.execPath, ['--input-type=module', '-e', source], {
@@ -34,7 +34,7 @@ test('default data directory is contained in the installation, independently of 
     path.resolve(fileURLToPath(new URL('../data/', import.meta.url))),
   );
   assert.equal(
-    resolveRoot({ ...env, MINILEARN_DATA_DIR: path.join(cwd, 'custom') }),
+    resolveRoot({ ...env, ACCEL_DATA_DIR: path.join(cwd, 'custom') }),
     path.join(cwd, 'custom'),
   );
 });
@@ -147,7 +147,7 @@ test('projects are independent; full and content-only exports round-trip without
 test('archive validation rejects unsupported paths and malformed metadata before creating a project', (t) => {
   const s = fixture(t);
   const invalid = {
-    format: 'minilearn',
+    format: 'accel',
     version: 1,
     name: 'Invalid',
     files: [
