@@ -69,7 +69,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         if: steps.head_check.outputs.skip != 'true'
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         if: steps.head_check.outputs.skip != 'true'
         with:
@@ -96,24 +96,17 @@ jobs:
         env:
           CI: "true"
         run: cargo tauri build --target aarch64-apple-darwin --bundles app
-      - name: Build Intel macOS bundle
-        if: steps.head_check.outputs.skip != 'true'
-        env:
-          CI: "true"
-        run: cargo tauri build --target x86_64-apple-darwin --bundles app
       # The build leaves the app bundle unsigned, so macOS treats a downloaded
       # copy as damaged and offers no Open Anyway. An ad-hoc signature makes it
       # a normal unverified-developer app that the README's steps can open.
-      - name: Sign the macOS app bundles
+      - name: Sign the macOS app bundle
         if: steps.head_check.outputs.skip != 'true'
         shell: bash
         run: |
           set -euo pipefail
-          for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            app="src-tauri/target/$target/release/bundle/macos/Accel.app"
-            codesign --force --sign - "$app"
-            codesign --verify --deep --strict "$app"
-          done
+          app="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Accel.app"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
       - name: Package release assets
         if: steps.head_check.outputs.skip != 'true'
         shell: bash
@@ -134,7 +127,6 @@ jobs:
             ditto -c -k --sequesterRsrc --keepParent "$app" "$assets_dir/accel-mac-$suffix.zip"
           }
           package_arch aarch64-apple-darwin apple-silicon
-          package_arch x86_64-apple-darwin intel
           ls -lh "$assets_dir"
       - name: Publish the latest tested main build
         if: steps.head_check.outputs.skip != 'true'
@@ -161,7 +153,7 @@ jobs:
             echo "No release assets were packaged." >&2
             exit 1
           fi
-          notes="Tested main build. Download the Mac .dmg for Apple Silicon or Intel, or accel.zip to run from source. Commit: $GITHUB_SHA."
+          notes="Tested main build. Download the Mac .dmg for Apple Silicon, or accel.zip to run from source. Commit: $GITHUB_SHA."
           if gh release view "$tag" >/dev/null 2>&1; then
             # A retry can finish a draft or missing upload without replacing
             # the contents of a previously published release.

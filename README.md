@@ -9,7 +9,6 @@ Accel is derived from [LearnHarness](https://github.com/amosblomqvist/learnharne
 Download the native macOS desktop app (macOS 11 or later, no terminal or Node.js required). Builds are published automatically whenever `main` passes its checks:
 
 - **[Download for Mac — Apple Silicon (M1 / M2 / M3 / M4+)](https://github.com/aniruddhapisolkar/Accel/releases/latest/download/accel-mac-apple-silicon.dmg)**
-- **[Download for Mac — Intel](https://github.com/aniruddhapisolkar/Accel/releases/latest/download/accel-mac-intel.dmg)**
 
 1. Open the downloaded `.dmg` file.
 2. Drag **Accel** into **Applications**.
@@ -19,7 +18,7 @@ Download the native macOS desktop app (macOS 11 or later, no terminal or Node.js
 
 Accel runs locally on your computer; no account or app subscription is required:
 
-1. Click **Add a provider key** in the bottom dock, or open **Settings → Providers**. Choose OpenAI, Anthropic, Google Gemini, OpenCode, or an OpenAI-compatible endpoint. Paste a key if needed, find or enter a model, and test the connection. For local servers, Accel provides Ollama, LM Studio, and llama.cpp presets.
+1. Click **Add a provider key** in the bottom dock, or open **Settings → Providers**. Choose OpenAI, Anthropic, Google Gemini, OpenCode, or an OpenAI-compatible endpoint. Paste a key if needed, find or enter a model, and test the connection. For local servers, Accel provides Ollama, LM Studio, llama.cpp, and oMLX presets.
 2. Create a learning project from the sidebar, or type any topic directly into the bottom composer on the Knowledge map home screen. Add modules and lessons yourself, paste an outline, or use **Plan with AI** inside **Curriculum** and review proposed changes before applying them.
 3. Click any lesson in the sidebar or Curriculum to open it. Switch seamlessly between **Teaching** and **Practice**, switch or start sessions, and mark lessons complete directly from the lesson header. The tutor adapts to your understanding and records demonstrated concepts in the project's knowledge map.
 
