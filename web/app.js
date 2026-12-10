@@ -77,8 +77,15 @@ const button = (
   { style = '', i = '', data = {}, disabled = false, title = '' } = {},
 ) =>
   `<button type="button" class="button ${style}" data-action="${action}"${attrs(data)}${disabled ? ' disabled' : ''}${title ? ` title="${e(title)}"` : ''}>${i ? icon(i) : ''}${e(label)}</button>`;
-const ib = (i, action, label, data = {}, extra = '') =>
-  `<button type="button" class="icon-button ${extra}" data-action="${action}" aria-label="${e(label)}" title="${e(label)}"${attrs(data)}>${icon(i)}</button>`;
+const middleEllipsis = (value, max = 68) => {
+  const s = String(value || '');
+  if (s.length <= max) return s;
+  const head = Math.max(12, Math.floor((max - 1) * 0.4));
+  const tail = Math.max(16, max - 1 - head);
+  return `${s.slice(0, head)}…${s.slice(-tail)}`;
+};
+const ib = (i, action, label, data = {}, extra = '', disabled = false) =>
+  `<button type="button" class="icon-button ${extra}" data-action="${action}" aria-label="${e(label)}" title="${e(label)}"${attrs(data)}${disabled ? ' disabled' : ''}>${icon(i)}</button>`;
 const brand = () =>
   `<button class="brand" data-action="home" title="Knowledge map"><span class="wordmark">Accel</span></button>`;
 
@@ -717,11 +724,12 @@ function renderCurriculum() {
   if (state.curriculumTab === 'plan') {
     const planner = p.planner,
       working = state.busy?.kind === 'planner';
-    return `<main class="page wide"><div class="page-head between"><p>Talk through your curriculum with AI. Nothing changes until you apply a proposal.</p><div class="page-actions">${planner.messages.length ? button('Clear chat', 'clear-planner', { style: 'ghost', i: 'trash' }) : ''}</div></div><div class="planner-grid"><div><div class="planner-messages">${planner.messages.length ? planner.messages.map((m) => messageHTML(m)).join('') : `<div class="card"><h3>What would you like to learn?</h3><p class="muted">Paste a full syllabus, describe a subject and your goals, or ask for a specific edit — for example, “Add spectral decomposition after eigenvectors in Module 5.”</p></div>`}${working ? `<div class="thinking"><span class="spinner"></span>Working on your curriculum…</div>` : ''}</div><form id="planner-form" class="planner-composer"><textarea name="message" aria-label="Message to curriculum planner" placeholder="Describe your curriculum or a change…" ${working ? 'disabled' : ''}>${e(state.plannerDraft)}</textarea><div class="row" style="justify-content:flex-end">${working ? button('Stop', 'stop', { i: 'stop' }) : `${webSearchToggle()}${button('Paste outline', 'paste-outline', { style: 'ghost', i: 'file' })}<button class="button primary" type="submit">${icon('send')} Send</button>`}</div></form></div><aside class="card planner-preview"><div class="between"><h3>${planner.proposal ? 'Proposed curriculum' : 'Current curriculum'}</h3><span class="tag ${planner.proposal ? 'complete' : ''}">${planner.proposal ? 'Review' : 'Saved'}</span></div>${planner.proposal ? proposalChanges(planner.proposal, p.curriculum) : ''}${(planner.proposal || p.curriculum).length ? proposalList(planner.proposal || p.curriculum) : '<p class="small muted">Your curriculum is empty.</p>'}${planner.proposal ? `<div class="notice small">Review the outline before applying. Existing lesson sessions follow their stable IDs.</div><div class="row wrap" style="margin-top:12px">${button('Apply proposal', 'apply-proposal', { style: 'primary', i: 'check' })}${button('Discard', 'discard-proposal', { style: 'ghost' })}</div>` : ''}</aside></div></main>`;
+    return `<main class="page wide"><div class="planner-grid"><div class="planner-chat"><div class="planner-head between"><p class="muted small" style="margin:0">Talk through your curriculum with AI. Nothing changes until applied.</p>${planner.messages.length ? button('Clear chat', 'clear-planner', { style: 'ghost minor', i: 'trash' }) : ''}</div><div class="planner-messages">${planner.messages.length ? planner.messages.map((m) => messageHTML(m)).join('') : `<div class="card"><h3>What would you like to learn?</h3><p class="muted">Paste a full syllabus, describe a subject and your goals, or ask for a specific edit — for example, “Add spectral decomposition after eigenvectors in Module 5.”</p></div>`}${working ? `<div class="thinking"><span class="spinner"></span>Working on your curriculum…</div>` : ''}</div><form id="planner-form" class="planner-composer"><textarea name="message" aria-label="Message to curriculum planner" placeholder="Describe your curriculum or a change…" rows="2" ${working ? 'disabled' : ''}>${e(state.plannerDraft)}</textarea><div class="planner-footer"><span class="small muted planner-hint">Enter submits · Shift+Enter newline</span><span class="spacer"></span>${working ? button('Stop', 'stop', { i: 'stop' }) : `${webSearchToggle()}${button('Paste outline', 'paste-outline', { style: 'ghost minor', i: 'file' })}<button class="button primary" type="submit" ${!state.plannerDraft.trim() ? 'disabled' : ''}>${icon('send')} Send</button>`}</div></form></div><aside class="card planner-preview"><div class="between"><h3>${planner.proposal ? 'Proposed curriculum' : 'Current curriculum'}</h3><span class="tag ${planner.proposal ? 'complete' : ''}">${planner.proposal ? 'Review' : 'Saved'}</span></div>${planner.proposal ? proposalChanges(planner.proposal, p.curriculum) : ''}${(planner.proposal || p.curriculum).length ? proposalList(planner.proposal || p.curriculum, planner.proposal ? p.curriculum : null) : '<p class="small muted">Your curriculum is empty.</p>'}${planner.proposal ? `<p class="small muted" style="margin:10px 0 0">Review before applying. Existing lesson sessions follow their stable IDs.</p><div class="row wrap" style="margin-top:12px">${button('Apply proposal', 'apply-proposal', { style: 'primary', i: 'check' })}${button('Discard', 'discard-proposal', { style: 'ghost' })}</div>` : ''}</aside></div></main>`;
   }
   const all = lessons(),
-    complete = all.filter((l) => p.progress[l.id] === 'complete').length;
-  return `<main class="page"><div class="page-head between"><div class="grow"><p>${all.length ? `${complete} of ${all.length} lessons complete. Click any lesson to open it.` : 'Add modules yourself, paste an outline, or plan one with AI.'}</p></div><div class="page-actions">${button('Add module', 'add-module', { style: 'primary', i: 'plus' })}${button('Paste outline', 'paste-outline', { i: 'file' })}${button('Plan with AI', 'curriculum-tab', { i: 'spark', data: { 'data-tab': 'plan' } })}</div></div>${p.curriculum.length ? p.curriculum.map((m, i) => `<section class="module-card"><div class="module-card-header"><span class="module-number">${String(i + 1).padStart(2, '0')}</span><div class="grow"><h3>${e(m.title)}</h3>${m.description ? `<div class="module-desc">${e(m.description)}</div>` : ''}</div><div class="controls">${i > 0 ? ib('up', 'move-module', 'Move module up', { 'data-id': m.id, 'data-direction': '-1' }) : ''}${i < p.curriculum.length - 1 ? ib('down', 'move-module', 'Move module down', { 'data-id': m.id, 'data-direction': '1' }) : ''}${ib('edit', 'edit-module', 'Edit module', { 'data-id': m.id })}${ib('trash', 'delete-module', 'Delete module', { 'data-id': m.id }, 'danger')}</div></div><div class="module-lessons">${m.lessons.map((l, j) => `<div class="edit-lesson">${statusDot(p.progress[l.id])}<button type="button" class="edit-lesson-open grow" data-action="lesson" data-id="${e(l.id)}"><span class="title">${e(l.title)}</span>${l.description ? `<small>${e(l.description)}</small>` : ''}</button><div class="controls">${ib('plus', 'add-lesson', 'Insert lesson after this one', { 'data-module': m.id, 'data-after': l.id })}${j > 0 ? ib('up', 'move-lesson', 'Move lesson up', { 'data-module': m.id, 'data-id': l.id, 'data-direction': '-1' }) : ''}${j < m.lessons.length - 1 ? ib('down', 'move-lesson', 'Move lesson down', { 'data-module': m.id, 'data-id': l.id, 'data-direction': '1' }) : ''}${ib('edit', 'edit-lesson', 'Edit or move lesson', { 'data-module': m.id, 'data-id': l.id })}${ib('trash', 'delete-lesson', 'Delete lesson', { 'data-module': m.id, 'data-id': l.id }, 'danger')}</div></div>`).join('')}<button class="add-inline" data-action="add-lesson" data-module="${e(m.id)}">${icon('plus')} Add lesson</button></div></section>`).join('') : empty('book', 'Start your curriculum', 'Add a module, paste an outline, or plan the curriculum with AI.', button('Add module', 'add-module', { style: 'primary', i: 'plus' }) + button('Plan with AI', 'curriculum-tab', { i: 'spark', data: { 'data-tab': 'plan' } }))}</main>`;
+    complete = all.filter((l) => p.progress[l.id] === 'complete').length,
+    pct = all.length ? Math.round((complete / all.length) * 100) : 0;
+  return `<main class="page"><div class="page-head between"><div class="grow">${all.length ? `<div class="row wrap" style="gap:12px"><div class="progress-track" style="max-width:128px;height:5px;flex:0 0 128px"><div style="width:${pct}%"></div></div><p>${complete} of ${all.length} lessons complete. Click any lesson to open it.</p></div>` : '<p>Add modules yourself, paste an outline, or plan one with AI.</p>'}</div><div class="page-actions">${button('Add module', 'add-module', { style: 'primary', i: 'plus' })}${button('Paste outline', 'paste-outline', { i: 'file' })}</div></div>${p.curriculum.length ? p.curriculum.map((m, i) => `<section class="module-card"><div class="module-card-header"><span class="module-number">${String(i + 1).padStart(2, '0')}</span><div class="grow"><h3>${e(m.title)}</h3>${m.description ? `<div class="module-desc">${e(m.description)}</div>` : ''}</div><div class="controls">${ib('up', 'move-module', 'Move module up', { 'data-id': m.id, 'data-direction': '-1' }, '', i === 0)}${ib('down', 'move-module', 'Move module down', { 'data-id': m.id, 'data-direction': '1' }, '', i === p.curriculum.length - 1)}${ib('edit', 'edit-module', 'Edit module', { 'data-id': m.id })}${ib('trash', 'delete-module', 'Delete module', { 'data-id': m.id }, 'danger')}</div></div><div class="module-lessons">${m.lessons.map((l, j) => `<div class="edit-lesson">${statusDot(p.progress[l.id])}<button type="button" class="edit-lesson-open grow" data-action="lesson" data-id="${e(l.id)}"><span class="title">${e(l.title)}</span>${l.description ? `<small>${e(l.description)}</small>` : ''}</button><div class="controls">${ib('plus', 'add-lesson', 'Insert lesson after this one', { 'data-module': m.id, 'data-after': l.id })}${ib('up', 'move-lesson', 'Move lesson up', { 'data-module': m.id, 'data-id': l.id, 'data-direction': '-1' }, '', j === 0)}${ib('down', 'move-lesson', 'Move lesson down', { 'data-module': m.id, 'data-id': l.id, 'data-direction': '1' }, '', j === m.lessons.length - 1)}${ib('edit', 'edit-lesson', 'Edit or move lesson', { 'data-module': m.id, 'data-id': l.id })}${ib('trash', 'delete-lesson', 'Delete lesson', { 'data-module': m.id, 'data-id': l.id }, 'danger')}</div></div>`).join('')}<button class="add-inline" data-action="add-lesson" data-module="${e(m.id)}">${icon('plus')} Add lesson</button></div></section>`).join('') : empty('book', 'Start your curriculum', 'Add a module, paste an outline, or plan the curriculum with AI.', button('Add module', 'add-module', { style: 'primary', i: 'plus' }) + button('Plan with AI', 'curriculum-tab', { i: 'spark', data: { 'data-tab': 'plan' } }))}</main>`;
 }
 
 function safeSourceURL(value) {
@@ -758,8 +766,42 @@ function messageHTML(m, { save = false, showQuestion = true } = {}) {
     : `<article class="message assistant">${m.content ? `<div class="markdown">${markdown(m.content, m.webSearch?.sources || [])}</div>` : ''}${webSearchSources(m.webSearch)}${showQuestion && m.question ? `<div class="past-question"><span class="caps">${e(questionLabel(m.question.kind))}</span><div class="markdown">${markdown(m.question.prompt)}</div>${m.question.options.length ? `<ol class="past-options">${m.question.options.map((option) => `<li>${markdown(option)}</li>`).join('')}</ol>` : ''}</div>` : ''}${save ? `<div class="message-actions">${m.content ? button('Save as study note', 'save-message', { i: 'note', style: 'minor', data: { 'data-id': m.id } }) : ''}${ib('trash', 'delete-exchange', 'Delete this exchange', { 'data-id': m.id }, 'danger')}</div>` : ''}</article>`;
 }
 
-function proposalList(curriculum) {
-  return `<ul class="proposal-list">${curriculum.map((m) => `<li><strong>${e(m.title)}</strong><ol>${m.lessons.map((l) => `<li>${e(l.title)}</li>`).join('')}</ol></li>`).join('')}</ul>`;
+function proposalList(curriculum, current = null) {
+  const diff = current ? proposalDiffMap(curriculum, current) : null;
+  const tag = (id) => {
+    const kind = diff?.get(id);
+    return kind
+      ? ` <span class="proposal-diff">${kind === 'added' ? '+ new' : 'edited'}</span>`
+      : '';
+  };
+  return `<ul class="proposal-list">${curriculum.map((m) => `<li><strong>${e(m.title)}</strong>${tag(m.id)}<ol>${m.lessons.map((l) => `<li>${e(l.title)}${tag(l.id)}</li>`).join('')}</ol></li>`).join('')}</ul>`;
+}
+
+function proposalDiffMap(proposal, current) {
+  const old = new Map(
+    current.flatMap((m) => [
+      [m.id, { title: m.title, description: m.description, module: null }],
+      ...m.lessons.map((l) => [l.id, { ...l, module: m.id }]),
+    ]),
+  );
+  const map = new Map();
+  for (const m of proposal) {
+    const pm = old.get(m.id);
+    if (!pm) map.set(m.id, 'added');
+    else if (pm.title !== m.title || pm.description !== m.description)
+      map.set(m.id, 'changed');
+    for (const l of m.lessons) {
+      const pl = old.get(l.id);
+      if (!pl) map.set(l.id, 'added');
+      else if (
+        pl.title !== l.title ||
+        pl.description !== l.description ||
+        pl.module !== m.id
+      )
+        map.set(l.id, 'changed');
+    }
+  }
+  return map;
 }
 
 function proposalChanges(proposal, current) {
@@ -860,7 +902,7 @@ function renderLesson() {
 
 function renderMaterials() {
   const p = state.project;
-  return `<main class="page narrow"><div class="page-head"><p>Source files stay inside this project folder and can be attached to any session.</p></div><section class="section"><div class="section-heading between"><h2>Source files</h2>${button('Add files', 'upload-material', { i: 'plus' })}</div><div id="dropzone" class="dropzone">${icon('paperclip')}<strong> Drop files here or ${button('browse', 'upload-material', { style: 'ghost minor' })}</strong><p>Text, PDFs, and images up to 20 MB.</p></div>${p.materials.length ? p.materials.map((m) => `<div class="file-row"><div class="file-icon">${icon('file')}</div><div class="grow"><strong class="truncate">${e(m.name)}</strong><small>${e(sizeLabel(m.size))} · ${e(dateLabel(m.createdAt))}</small></div><a class="icon-button" title="Download file" aria-label="Download ${e(m.name)}" href="${purl(`/materials/${m.id}`)}" download>${icon('download')}</a>${ib('trash', 'delete-material', 'Delete source file', { 'data-id': m.id }, 'danger')}</div>`).join('') : '<p class="small muted">No source files added.</p>'}</section><section class="section"><div class="section-heading between"><h2>Study notes</h2>${button('New note', 'new-note', { i: 'plus' })}</div>${p.generated.length ? p.generated.map((n) => `<div class="note-row"><div class="file-icon">${icon('note')}</div><button class="grow" style="text-align:left;padding:0" data-action="view-note" data-id="${e(n.id)}"><strong>${e(n.title)}</strong><small>${e(dateLabel(n.createdAt))}</small></button>${ib('edit', 'edit-note', 'Edit note', { 'data-id': n.id })}${ib('trash', 'delete-note', 'Delete note', { 'data-id': n.id }, 'danger')}</div>`).join('') : '<p class="small muted">Save an explanation from a lesson, or create a note of your own.</p>'}</section></main>`;
+  return `<main class="page narrow"><div class="page-head"><p>Source files stay inside this project folder and can be attached to any session.</p></div><section class="section"><div class="section-heading between"><h2>Source files</h2>${button('Add files', 'upload-material', { i: 'plus' })}</div><div id="dropzone" class="dropzone" data-action="upload-material" role="button" tabindex="0" aria-label="Drop files here or browse to add source files">${icon('paperclip')}<span>Drop files here or <span class="text-link">browse</span></span><p>Text, PDFs, and images up to 20 MB.</p></div>${p.materials.length ? p.materials.map((m) => `<div class="file-row"><div class="file-icon">${icon('file')}</div><div class="grow"><strong class="truncate">${e(m.name)}</strong><small>${e(sizeLabel(m.size))} · ${e(dateLabel(m.createdAt))}</small></div><a class="icon-button" title="Download file" aria-label="Download ${e(m.name)}" href="${purl(`/materials/${m.id}`)}" download>${icon('download')}</a>${ib('trash', 'delete-material', 'Delete source file', { 'data-id': m.id }, 'danger')}</div>`).join('') : '<p class="small muted">No source files added.</p>'}</section><section class="section"><div class="section-heading between"><h2>Study notes</h2>${button('New note', 'new-note', { i: 'plus' })}</div>${p.generated.length ? p.generated.map((n) => `<div class="note-row"><div class="file-icon">${icon('note')}</div><button class="grow" style="text-align:left;padding:0" data-action="view-note" data-id="${e(n.id)}"><strong>${e(n.title)}</strong><small>${e(dateLabel(n.createdAt))}</small></button>${ib('edit', 'edit-note', 'Edit note', { 'data-id': n.id })}${ib('trash', 'delete-note', 'Delete note', { 'data-id': n.id }, 'danger')}</div>`).join('') : '<p class="small muted">Save an explanation from a lesson, or create a note of your own.</p>'}</section></main>`;
 }
 
 function render() {
@@ -1228,7 +1270,7 @@ function modelSetup(existing = null) {
 function modelDialog() {
   showSettings(
     'providers',
-    `<h3 class="settings-section-title">Providers</h3><div class="settings-section-label">Model API keys</div>${state.connections.connections.map((c) => `<div class="settings-provider-row"><div class="grow"><div class="provider-name">${e(c.label)}</div><div class="small muted truncate">${e(c.model)}</div></div>${c.id === state.connections.activeConnection ? '<span class="muted small">Active</span>' : button('Use', 'activate-model', { style: 'minor', data: { 'data-id': c.id } })}${ib('edit', 'edit-model', 'Edit connection', { 'data-id': c.id })}${ib('trash', 'delete-model', 'Remove connection', { 'data-id': c.id }, 'danger')}</div>`).join('')}<button class="settings-add-provider" data-action="add-model">${icon('plus')} Add a provider</button><div class="settings-rule"></div><p class="settings-note">Model keys stay in this installation. They are never included in exported projects.</p>`,
+    `<h3 class="settings-section-title">Providers</h3>${state.connections.connections.map((c) => `<div class="settings-provider-row"><div class="grow"><div class="provider-name">${e(c.label)}</div><div class="small muted truncate">${e(c.model)}</div></div>${c.id === state.connections.activeConnection ? '<span class="provider-active small"><span class="dot"></span><span>Active</span></span>' : button('Use', 'activate-model', { style: 'minor', data: { 'data-id': c.id } })}${ib('edit', 'edit-model', 'Edit connection', { 'data-id': c.id })}${ib('trash', 'delete-model', 'Remove connection', { 'data-id': c.id }, 'danger')}</div>`).join('')}<button class="settings-add-provider" data-action="add-model">${icon('plus')} Add a provider</button><div class="settings-rule"></div><p class="settings-note">Model keys stay in this installation. They are never included in exported projects.</p>`,
   );
 }
 
@@ -1392,7 +1434,7 @@ function settingsData(subview = 'main', detailId = null) {
       )
       .join(
         '',
-      )}</div><div class="settings-rule" style="margin:14px 0"></div><div class="between" style="margin-bottom:8px"><div><strong class="small">${e(p.name)}</strong><div class="small muted">Created ${e(dateLabel(p.createdAt))}</div></div>${button('Rename', 'rename-project', { style: 'minor', i: 'edit' })}</div><div class="between" style="margin-top:10px"><span class="caps">Local folder</span>${button('Copy path', 'copy-folder', { style: 'ghost minor' })}</div><p class="mono small muted truncate" title="${e(p.folder)}" style="margin:4px 0 12px">${e(p.folder)}</p><div class="between" style="padding-top:12px;border-top:1px solid var(--border)"><div><strong class="small">Delete project</strong><div class="small muted">Remove this project and all files inside it.</div></div>${button('Delete project', 'delete-project', { style: 'danger minor', i: 'trash' })}</div>`,
+      )}</div><div class="settings-rule" style="margin:14px 0"></div><div class="between" style="margin-bottom:8px"><div><strong class="small">${e(p.name)}</strong><div class="small muted">Created ${e(dateLabel(p.createdAt))}</div></div>${button('Rename', 'rename-project', { style: 'minor', i: 'edit' })}</div><div class="between" style="margin-top:10px"><span class="caps">Local folder</span>${button('Copy path', 'copy-folder', { style: 'minor' })}</div><p class="mono small muted truncate" title="${e(p.folder)}" style="margin:4px 0 12px">${e(middleEllipsis(p.folder, 68))}</p><div class="between" style="padding-top:12px;border-top:1px solid var(--line-subtle)"><div><strong class="small">Delete project</strong><div class="small muted">Remove this project and all files inside it.</div></div>${button('Delete project', 'delete-project', { style: 'danger minor', i: 'trash' })}</div>`,
   );
 }
 
@@ -1856,8 +1898,11 @@ document.addEventListener('input', (event) => {
     const btn = $('#lesson-form button[type=submit]');
     if (btn) btn.disabled = !state.draft.trim() && !state.answerChoice;
   }
-  if (event.target.closest('#planner-form') && event.target.name === 'message')
+  if (event.target.closest('#planner-form') && event.target.name === 'message') {
     state.plannerDraft = event.target.value;
+    const btn = $('#planner-form button[type=submit]');
+    if (btn) btn.disabled = !state.plannerDraft.trim();
+  }
 });
 
 document.addEventListener('keydown', (event) => {
@@ -1889,12 +1934,20 @@ document.addEventListener('keydown', (event) => {
   ) {
     const form = event.target.closest('form');
     if (
-      (['home-form', 'lesson-form'].includes(form?.id) && !event.shiftKey) ||
+      (['home-form', 'lesson-form', 'planner-form'].includes(form?.id) &&
+        !event.shiftKey) ||
       (form?.id === 'planner-form' && (event.metaKey || event.ctrlKey))
     ) {
       event.preventDefault();
       form.requestSubmit();
     }
+  }
+  if (
+    (event.key === 'Enter' || event.key === ' ') &&
+    event.target.id === 'dropzone'
+  ) {
+    event.preventDefault();
+    event.target.click();
   }
 });
 

@@ -228,9 +228,10 @@ small,
   color: var(--text);
   background: var(--accent-light);
 }
-.icon-button.danger:hover {
-  color: var(--danger);
-  background: var(--error-surface);
+.icon-button:disabled {
+  opacity: 0.2;
+  cursor: default;
+  pointer-events: none;
 }
 .stack {
   display: flex;
@@ -842,7 +843,7 @@ select {
 }
 .edit-lesson small {
   display: block;
-  max-width: 480px;
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -861,27 +862,39 @@ select {
 }
 .planner-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(245px, 340px);
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
   gap: 24px;
   align-items: start;
 }
+.planner-chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.planner-head {
+  min-height: 30px;
+  margin-bottom: 12px;
+}
 .planner-preview {
   position: sticky;
-  top: 85px;
-  max-height: calc(100dvh - 120px);
+  top: 0;
+  max-height: calc(100dvh - 108px);
   overflow: auto;
 }
 .proposal-list {
   font-size: 12px;
   padding: 0;
   list-style: none;
-  margin: 14px 0;
+  margin: 12px 0;
   max-height: 340px;
   overflow: auto;
 }
 .proposal-list li {
   padding: 7px 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line-subtle);
+}
+.proposal-list li:last-child {
+  border-bottom: 0;
 }
 .proposal-list ol {
   padding-left: 20px;
@@ -892,25 +905,47 @@ select {
   padding: 2px 0;
   border: 0;
 }
+.proposal-diff {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-light);
+  color: var(--text);
+  font-size: 10.5px;
+}
 .planner-messages .message {
-  padding: 12px 0;
+  padding: 10px 0;
 }
 .planner-composer {
-  margin-top: 20px;
+  margin-top: 16px;
   border: 1px solid var(--border);
   background: var(--surface);
   border-radius: 12px;
-  padding: 12px;
+  padding: 10px 12px;
+}
+.planner-composer:focus-within {
+  border-color: var(--muted);
 }
 .planner-composer textarea {
   border: 0;
-  resize: vertical;
-  min-height: 110px;
+  background: transparent;
+  resize: none;
+  field-sizing: content;
+  min-height: 54px;
+  max-height: 200px;
   padding: 4px;
   outline-offset: 0;
 }
 .planner-composer textarea:focus {
   outline: none;
+}
+.planner-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
 }
 .session-page {
   max-width: none;
@@ -1240,34 +1275,43 @@ select {
 .dropzone {
   border: 1px dashed var(--border);
   background: var(--surface);
-  padding: 22px;
-  border-radius: 10px;
+  padding: 18px 20px;
+  border-radius: 8px;
   text-align: center;
   color: var(--muted);
   margin-bottom: 20px;
+  cursor: pointer;
 }
+.dropzone > .icon {
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.dropzone:hover,
 .dropzone.dragging {
   border-color: var(--muted);
   background: var(--accent-light);
+  color: var(--text);
 }
 .dropzone p {
   font-size: 12px;
-  margin: 4px 0 0;
+  color: var(--muted);
+  margin: 6px 0 0;
 }
 .data-category {
   display: flex;
   align-items: flex-start;
   gap: 14px;
   border-bottom: 1px solid var(--line-subtle);
-  padding: 15px 0;
+  padding: 14px 0;
 }
 .data-category:last-child {
   border: 0;
 }
 .data-category .icon {
-  width: 23px;
-  height: 23px;
+  width: 20px;
+  height: 20px;
   color: var(--muted);
+  margin-top: 1px;
 }
 .data-category h3 {
   margin: 0;

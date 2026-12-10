@@ -1332,8 +1332,7 @@ dialog.settings-dialog[open] {
   flex-direction: column;
   width: 920px;
   max-width: 90vw;
-  height: 620px;
-  max-height: 85dvh;
+  height: min(580px, 85dvh);
   padding: 0;
   overflow: hidden;
   border-radius: 10px;
@@ -1407,6 +1406,13 @@ dialog.settings-dialog[open] {
   align-items: center;
   gap: 8px;
   padding: 10px 4px;
+}
+.provider-active {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  padding: 4px 8px;
 }
 .provider-name {
   font: 400 15px/1.4 var(--font-ui);
