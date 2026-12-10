@@ -642,18 +642,32 @@ body,
 .web-search-note {
   color: var(--muted);
   margin: 10px 0;
-  font: 400 11px/1.5 var(--font-ui);
+  font: 400 11.5px/1.5 var(--font-ui);
   overflow-wrap: anywhere;
+}
+.web-sources[open] {
+  border: 1px solid var(--line-subtle);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 8px 12px;
 }
 .web-sources summary {
   cursor: pointer;
   width: fit-content;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line-subtle);
   border-radius: 6px;
-  padding: 5px 9px;
+  padding: 4px 9px;
+}
+.web-sources[open] summary {
+  border-color: transparent;
+  padding: 0 0 6px;
 }
 .web-sources summary:hover {
   color: var(--text);
+  border-color: var(--border);
+}
+.web-sources[open] summary:hover {
+  border-color: transparent;
 }
 .web-search-query {
   margin-top: 7px;
@@ -994,9 +1008,9 @@ body,
   flex: 0 0 auto;
   position: relative;
   bottom: 0;
-  padding: 4px 0 16px;
+  padding: 4px 0 14px;
   background: var(--paper);
-  max-height: 76dvh;
+  max-height: min(60dvh, 470px);
   overflow: visible;
   z-index: 5;
 }
@@ -1005,6 +1019,7 @@ body,
 }
 .session-dock .dock-stats {
   padding-top: 6px;
+  min-height: 30px;
 }
 .past-question {
   padding: 8px 12px;
@@ -1024,20 +1039,20 @@ body,
   border-radius: 14px;
   background: var(--surface);
   box-shadow: 0 4px 16px #0003;
-  max-height: calc(76dvh - 72px);
+  max-height: min(50dvh, 390px);
   overflow: auto;
   scrollbar-width: thin;
 }
 .question-body {
-  padding: 12px 16px;
+  padding: 10px 14px;
 }
 .question-kind {
   font-size: 11px;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 .question-prompt {
   font-weight: 600;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 .question-prompt p,
 .quiz-option .markdown p {
@@ -1047,18 +1062,18 @@ body,
 .quiz-options {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 5px;
 }
 .quiz-option {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  min-height: 38px;
-  padding: 9px 12px;
+  gap: 10px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 8px;
+  min-height: 34px;
+  padding: 7px 11px;
   cursor: pointer;
-  font: 400 14.5px/1.45 var(--font-ui);
+  font: 400 14px/1.4 var(--font-ui);
 }
 .quiz-option:hover,
 .quiz-option.selected {
@@ -1071,7 +1086,7 @@ body,
   width: 16px;
   height: 16px;
   flex: 0 0 16px;
-  margin: 3px 0 0;
+  margin: 2px 0 0;
   border: 1px solid var(--border);
   border-radius: 50%;
 }
@@ -1091,10 +1106,10 @@ body,
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr) 40px;
   align-items: center;
-  gap: 16px;
-  padding: 10px 16px;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  gap: 14px;
+  padding: 7px 14px;
+  border-top: 1px solid var(--line-subtle);
+  border-bottom: 1px solid var(--line-subtle);
 }
 .confidence-row input {
   appearance: none;
@@ -1134,22 +1149,26 @@ body,
   font: 400 12px/1.4 var(--font-ui);
 }
 .thinking-wrap {
-  margin: 6px;
-  padding: 8px 10px 6px;
-  border: 1px solid var(--border);
+  margin: 6px 8px 8px;
+  padding: 7px 10px 6px;
+  border: 1px solid var(--line-subtle);
   border-radius: 10px;
   background: #171717;
 }
+.thinking-wrap:focus-within {
+  border-color: var(--border);
+}
 .thinking-wrap textarea {
   display: block;
-  min-height: 76px;
-  max-height: 200px;
+  min-height: 34px;
+  max-height: 140px;
+  field-sizing: content;
   width: 100%;
   border: 0;
   background: transparent;
-  resize: vertical;
-  padding: 6px 0 4px;
-  font: 400 15px/1.35 var(--font-ui);
+  resize: none;
+  padding: 4px 0;
+  font: 400 14.5px/1.35 var(--font-ui);
   outline: none;
 }
 .thinking-wrap textarea:focus {
