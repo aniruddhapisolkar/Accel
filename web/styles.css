@@ -1327,10 +1327,19 @@ select {
 .graph-node {
   cursor: pointer;
 }
+.graph-node:focus {
+  outline: none;
+}
 .graph-node .graph-hit {
   fill: transparent;
   stroke: none;
   pointer-events: all;
+}
+.graph-node:focus-visible .graph-hit {
+  stroke: var(--muted);
+  stroke-width: 1;
+  rx: 8;
+  ry: 8;
 }
 .graph-dot {
   fill: var(--text);
@@ -1370,23 +1379,59 @@ select {
   position: absolute;
   bottom: 16px;
   right: 16px;
-  width: min(300px, calc(100% - 32px));
-  max-height: 350px;
-  overflow: auto;
+  width: min(312px, calc(100% - 32px));
+  max-height: 360px;
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--surface);
-  padding: 16px;
-  box-shadow: 0 6px 25px #0003;
+  padding: 14px 16px;
+  box-shadow: var(--shadow);
+}
+.graph-detail-head {
+  flex: none;
+  margin-bottom: 6px;
+}
+.graph-detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
 }
 .graph-detail h3 {
-  font-size: 16px;
+  font-size: 15.5px;
   line-height: 1.3;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
-.graph-detail p {
+.graph-detail-statement,
+.graph-detail-statement p {
   font-size: 13px;
-  line-height: 1.55;
+  line-height: 1.5;
+  margin-bottom: 0;
+}
+.graph-detail-section {
+  border-top: 1px solid var(--line-subtle);
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.graph-detail-section .caps {
+  display: block;
+  margin-bottom: 4px;
+}
+.graph-detail-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--line-subtle);
+  margin-top: 12px;
+  padding-top: 10px;
+}
+.button.danger-text:hover {
+  color: var(--danger);
+  background: var(--error-surface);
 }
 .graph-detail .relationship {
   display: block;
@@ -1395,6 +1440,8 @@ select {
   color: var(--accent);
   padding: 3px 0;
   text-decoration: underline;
+  text-decoration-color: var(--muted);
+  text-underline-offset: 2px;
 }
 .graph-list {
   padding: 10px 15px;

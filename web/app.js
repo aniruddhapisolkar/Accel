@@ -178,24 +178,25 @@ const statusLabel = (status) =>
 const statusDot = (status) =>
   `<span class="lesson-status ${status === 'complete' ? 'complete' : status === 'started' ? 'started' : ''}" title="${statusLabel(status)}"></span>`;
 
-const markdown = (raw, sources = []) => {
+const markdown = (raw, sources = [], { inline = false } = {}) => {
   const expressions = [];
   const safeRaw = String(raw).replace(
     /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\((.+?)\\\)|(?<!\\)\$([^$\n]+?)\$/g,
-    (match, block, bracket, paren, inline) => {
-      const expression = block ?? bracket ?? paren ?? inline;
+    (match, block, bracket, paren, inlineMath) => {
+      const expression = block ?? bracket ?? paren ?? inlineMath;
       const token = `ACCELMATHTOKEN${expressions.length}END`;
       expressions.push({
         expression,
-        display: Boolean(block ?? bracket),
+        display: !inline && Boolean(block ?? bracket),
         original: match,
       });
       return token;
     },
   );
-  const html = DOMPurify.sanitize(
-    marked.parse(safeRaw, { gfm: true, breaks: false }),
-    {
+  const parsed = inline
+    ? marked.parseInline(safeRaw, { gfm: true })
+    : marked.parse(safeRaw, { gfm: true, breaks: false });
+  const html = DOMPurify.sanitize(parsed, {
       USE_PROFILES: { html: true },
       ALLOW_DATA_ATTR: false,
       FORBID_TAGS: [
@@ -900,6 +901,8 @@ function render() {
       icon,
       button,
       ib,
+      renderMath: (text, inline = false) => markdown(text, [], { inline }),
+      onOpenLesson: (lessonId, mode = 'learn') => selectLesson(lessonId, mode),
       onDelete: deleteGraphNode,
       hasProject: Boolean(state.project),
       progress: state.project?.progress || {},
