@@ -12,7 +12,7 @@ export function graphMarkup(
 ) {
   const lessons = project.curriculum.flatMap((m) => m.lessons);
   const hasNodes = project.graph.nodes.length > 0;
-  return `<section class="graph-stage ${state.view === 'list' ? 'list-mode' : ''} ${hasNodes ? 'has-nodes' : ''}"><div class="graph-toolbar">${collapsed ? ib('panel', 'toggle-sidebar', 'Open sidebar') : ''}<span class="graph-stat" id="graph-stat"></span><span class="spacer"></span><div class="graph-search-controls"><input class="input" id="graph-search" type="search" aria-label="Search knowledge" placeholder="Search concepts…" value="${e(state.query)}"><select id="graph-lesson" aria-label="Filter by lesson"><option value="">All lessons</option>${lessons.map((l) => `<option value="${e(l.id)}" ${state.lesson === l.id ? 'selected' : ''}>${e(l.title)}</option>`).join('')}</select></div><div class="graph-zoom-group" id="graph-zoom-controls"><button class="icon-button" data-graph="zoom-out" title="Zoom out" aria-label="Zoom out">${icon('minus')}</button><span id="graph-zoom-level" class="small muted mono">100%</span><button class="icon-button" data-graph="zoom-in" title="Zoom in" aria-label="Zoom in">${icon('plus')}</button><button class="graph-fit-btn" data-graph="fit" title="Fit graph to view">${icon('fit')}<span>Fit</span></button></div><button class="graph-pill" id="graph-view-switch" data-graph="toggle-view">${icon(state.view === 'list' ? 'graph' : 'list')} ${state.view === 'list' ? 'Graph' : 'List'}</button>${hasNodes ? ib('trash', 'clear-graph', 'Clear knowledge map', {}, 'graph-clear-btn') : ''}</div><div class="graph-content"><div id="graph-body"></div><div id="graph-details"></div></div></section>`;
+  return `<section class="graph-stage ${state.view === 'list' ? 'list-mode' : ''} ${hasNodes ? 'has-nodes' : ''}"><div class="graph-toolbar">${collapsed ? ib('panel', 'toggle-sidebar', 'Open sidebar') : ''}<span class="graph-stat" id="graph-stat"></span><span class="spacer"></span><div class="graph-search-controls"><input class="input" id="graph-search" type="search" aria-label="Search knowledge" placeholder="Search concepts…" value="${e(state.query)}"><select id="graph-lesson" aria-label="Filter by lesson"><option value="">All lessons</option>${lessons.map((l) => `<option value="${e(l.id)}" ${state.lesson === l.id ? 'selected' : ''}>${e(l.title)}</option>`).join('')}</select></div><div class="graph-zoom-group" id="graph-zoom-controls"><button class="icon-button" data-graph="zoom-out" title="Zoom out" aria-label="Zoom out">${icon('minus')}</button><span id="graph-zoom-level" class="small muted mono">100%</span><button class="icon-button" data-graph="zoom-in" title="Zoom in" aria-label="Zoom in">${icon('plus')}</button><button class="graph-fit-btn" data-graph="fit" title="Fit graph to view">${icon('fit')}<span>Fit</span></button></div><div class="row" style="gap:6px"><button class="graph-pill" id="graph-view-switch" data-graph="toggle-view">${icon(state.view === 'list' ? 'graph' : 'list')} ${state.view === 'list' ? 'Graph' : 'List'}</button>${hasNodes ? ib('trash', 'clear-graph', 'Clear knowledge map', {}, 'graph-clear-btn') : ''}</div></div><div class="graph-content"><div id="graph-body"></div><div id="graph-details"></div></div></section>`;
 }
 
 function layout(nodes, edges) {
@@ -190,8 +190,10 @@ export function mountGraph(
       const rect = detailEl?.getBoundingClientRect();
       const svgRect = svg.getBoundingClientRect();
       if (W > 400 && H > 300 && rect && rect.width) {
-        const nodeLeft = state.x + p.x * state.zoom;
-        const nodeRight = state.x + (p.x + width) * state.zoom;
+        const cx = state.x + (p.x + width / 2) * state.zoom;
+        const labelPad = 58 * state.zoom;
+        const nodeLeft = cx - labelPad;
+        const nodeRight = cx + labelPad;
         const nodeTop = state.y + p.y * state.zoom;
         const nodeBottom = state.y + (p.y + height) * state.zoom;
         const cardLeft = rect.left - svgRect.left - 16;

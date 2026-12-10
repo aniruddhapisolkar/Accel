@@ -864,16 +864,23 @@ select {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
   gap: 24px;
-  align-items: start;
+  align-items: stretch;
+  min-height: calc(100dvh - 130px);
 }
 .planner-chat {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 100%;
+}
+.planner-messages {
+  flex: 1;
 }
 .planner-head {
   min-height: 30px;
   margin-bottom: 12px;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 .planner-preview {
   position: sticky;
@@ -907,12 +914,14 @@ select {
 }
 .proposal-diff {
   display: inline-block;
-  margin-left: 6px;
-  padding: 1px 6px;
+  margin-left: 4px;
+  padding: 0 5px;
   border-radius: 999px;
   background: var(--accent-light);
   color: var(--text);
-  font-size: 10.5px;
+  font-size: 10px;
+  white-space: nowrap;
+  vertical-align: 1px;
 }
 .planner-messages .message {
   padding: 10px 0;
