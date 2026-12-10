@@ -8,8 +8,8 @@ Accel is derived from [LearnHarness](https://github.com/amosblomqvist/learnharne
 
 Download the native macOS desktop app (macOS 11 or later, no terminal or Node.js required). Builds are published automatically whenever `main` passes its checks:
 
-- **[Download for Mac — Apple Silicon (M1 / M2 / M3 / M4+)](https://github.com/aniruddhapisolkar/minilearn/releases/latest/download/accel-mac-apple-silicon.dmg)**
-- **[Download for Mac — Intel](https://github.com/aniruddhapisolkar/minilearn/releases/latest/download/accel-mac-intel.dmg)**
+- **[Download for Mac — Apple Silicon (M1 / M2 / M3 / M4+)](https://github.com/aniruddhapisolkar/Accel/releases/latest/download/accel-mac-apple-silicon.dmg)**
+- **[Download for Mac — Intel](https://github.com/aniruddhapisolkar/Accel/releases/latest/download/accel-mac-intel.dmg)**
 
 1. Open the downloaded `.dmg` file.
 2. Drag **Accel** into **Applications**.
@@ -27,7 +27,7 @@ Accel runs locally on your computer; no account or app subscription is required:
 
 ### Run from source / other platforms
 
-**[Download accel.zip](https://github.com/aniruddhapisolkar/minilearn/releases/latest/download/accel.zip)** — the latest tested source archive, which extracts to a folder named `accel`.
+**[Download accel.zip](https://github.com/aniruddhapisolkar/Accel/releases/latest/download/accel.zip)** — the latest tested source archive, which extracts to a folder named `accel`.
 
 Install [Node.js](https://nodejs.org/) 22 or later, open a terminal in the extracted `accel` folder, and run:
 

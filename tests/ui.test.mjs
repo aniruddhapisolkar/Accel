@@ -266,6 +266,7 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
   assert.ok($('.model-picker-empty').textContent.includes('No models match'));
 
   click('[data-action="new-project"]');
+  assert.equal(document.activeElement?.getAttribute('name'), 'name');
   fill('#modal-form [name=name]', 'Linear Algebra');
   submit('#modal-form');
   await wait(
@@ -287,6 +288,10 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
   await wait(() => $('#replace-outline'), 'outline preview');
   click('#replace-outline');
   await wait(() => heading('Module 1: Vector spaces'), 'curriculum saved');
+  assert.equal(
+    $('.module-card-header [data-action="move-module"][data-direction="-1"]')?.disabled,
+    true,
+  );
 
   click('[data-action="models"]');
   assert.ok($('.settings-rail') && $('.settings-content'));
@@ -354,6 +359,7 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
   assert.ok(
     $('[data-action="toggle-complete"]').classList.contains('complete'),
   );
+  assert.ok($('.lesson-next'), 'next lesson action shown on completion');
   click('[data-action="toggle-plan"]');
   assert.ok($('.session-plan'));
   click('[data-action="toggle-plan"]');
@@ -375,6 +381,7 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
       ),
     'graph details',
   );
+  assert.ok($('#graph-open-lesson') && $('#graph-practice-lesson'));
   click('[data-graph="zoom-in"]');
   click('[data-graph="fit"]');
   click('[data-graph="toggle-view"]');
@@ -386,10 +393,13 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
   click('[data-view="curriculum"]');
   click('[data-action="curriculum-tab"][data-tab="plan"]');
   assert.ok($('#planner-form'));
+  assert.equal($('#planner-form button[type=submit]').disabled, true);
   click('[data-action="toggle-web-search"]');
   fill('#planner-form textarea', 'Add linear independence after span.');
+  assert.equal($('#planner-form button[type=submit]').disabled, false);
   submit('#planner-form');
   await wait(() => $('[data-action="apply-proposal"]'), 'planner proposal');
+  assert.ok($('.proposal-diff'), 'inline diff marker in proposed curriculum');
   assert.equal(searches, 2);
   assert.ok($('.web-sources a'));
   click('[data-action="toggle-web-search"]');

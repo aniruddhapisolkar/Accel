@@ -892,7 +892,8 @@ body,
   border-radius: 8px;
   font-size: 12px;
 }
-.model-picker-row:hover {
+.model-picker-row:hover,
+.model-picker-row.active {
   background: var(--accent-light);
 }
 .model-picker-footer {
@@ -1085,6 +1086,18 @@ body,
 .lesson-content .message:hover .message-actions,
 .lesson-content .message-actions:focus-within {
   opacity: 1;
+}
+.lesson-next {
+  margin: 8px 0 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.lesson-next .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--success);
 }
 .session-dock {
   flex: 0 0 auto;
@@ -1595,7 +1608,8 @@ dialog.settings-dialog[open] {
     gap: 8px;
     padding: 10px 12px;
   }
-  .thinking-footer .small {
+  .thinking-footer .small,
+  .planner-hint {
     display: none;
   }
 }

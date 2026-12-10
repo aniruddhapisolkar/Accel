@@ -157,6 +157,15 @@ const lessons = () =>
     m.lessons.map((l) => ({ ...l, moduleId: m.id, moduleTitle: m.title })),
   ) || [];
 const selectedLesson = () => lessons().find((l) => l.id === state.lessonId);
+const nextLesson = (currentId) => {
+  const list = lessons();
+  const idx = list.findIndex((l) => l.id === currentId);
+  if (idx < 0) return null;
+  for (let i = idx + 1; i < list.length; i++) {
+    if (state.project.progress[list[i].id] !== 'complete') return list[i];
+  }
+  return list[idx + 1] || null;
+};
 const purl = (suffix) =>
   `/api/projects/${encodeURIComponent(state.project.id)}${suffix || ''}`;
 const sizeLabel = (n) =>
@@ -394,7 +403,13 @@ function formDialog(
     '',
     wide,
   );
-  $('#modal-form', dialog).addEventListener('submit', async (event) => {
+  const form = $('#modal-form', dialog);
+  const firstInput = $(
+    'input:not([type=hidden]):not([disabled]),textarea:not([disabled]),select:not([disabled])',
+    form,
+  );
+  firstInput?.focus();
+  form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const submitButton = $('button[type=submit]', form),
@@ -896,8 +911,14 @@ function renderLesson() {
   if (!l) return renderHome();
   const s = state.session,
     working = state.busy?.kind === 'session',
-    last = s?.messages.at(-1);
-  return `<main class="session-page"><div class="lesson-content" id="messages"><div class="lesson-messages">${s?.messages.length ? s.messages.map((m) => messageHTML(m, { save: true, showQuestion: m.id !== last?.id || !activeQuestion() })).join('') : `<div class="lesson-empty"><h2>${state.mode === 'learn' ? 'New teaching session' : 'New practice session'}</h2><p>${l.description ? e(l.description) : state.mode === 'learn' ? 'The teacher will open by probing what you already know.' : 'Describe what you want to practice or bring your own problem.'}</p>${!working ? button(state.mode === 'learn' ? 'Begin lesson' : 'Begin practice', 'begin-session', { style: 'primary minor', i: 'arrow' }) : ''}</div>`}${working ? `<div class="thinking"><span class="spinner"></span>Thinking…</div>` : ''}</div></div>${answerDock(working)}${renderPlanPanel()}</main>`;
+    last = s?.messages.at(-1),
+    complete = state.project.progress[state.lessonId] === 'complete',
+    next = complete && !working && !activeQuestion() ? nextLesson(state.lessonId) : null;
+  const doneStrip =
+    s?.messages.length && complete && !working && !activeQuestion()
+      ? `<div class="lesson-next between"><span class="small muted row" style="gap:6px">${icon('check')} Lesson complete</span>${next ? button(`Next: ${next.title}`, 'lesson', { style: 'minor', i: 'arrow', data: { 'data-id': next.id } }) : button('Back to map', 'home', { style: 'minor', i: 'graph' })}</div>`
+      : '';
+  return `<main class="session-page"><div class="lesson-content" id="messages"><div class="lesson-messages">${s?.messages.length ? s.messages.map((m) => messageHTML(m, { save: true, showQuestion: m.id !== last?.id || !activeQuestion() })).join('') + doneStrip : `<div class="lesson-empty"><h2>${state.mode === 'learn' ? 'New teaching session' : 'New practice session'}</h2><p>${l.description ? e(l.description) : state.mode === 'learn' ? 'The teacher will open by probing what you already know.' : 'Describe what you want to practice or bring your own problem.'}</p>${!working ? button(state.mode === 'learn' ? 'Begin lesson' : 'Begin practice', 'begin-session', { style: 'primary minor', i: 'arrow' }) : ''}</div>`}${working ? `<div class="thinking"><span class="spinner"></span>Thinking…</div>` : ''}</div></div>${answerDock(working)}${renderPlanPanel()}</main>`;
 }
 
 function renderMaterials() {
@@ -1392,6 +1413,7 @@ function settingsData(subview = 'main', detailId = null) {
       'data',
       `<div class="between" style="margin-bottom:14px"><h3 class="settings-section-title" style="margin:0">Rename project</h3>${button('Back', 'settings-data', { style: 'ghost minor', i: 'back' })}</div><form id="settings-rename-form">${field('Name', 'name', p.name, '', 'required maxlength="120"')}<div id="form-error" class="error hidden" role="alert"></div><div class="row" style="justify-content:flex-end;margin-top:16px">${button('Cancel', 'settings-data', { style: 'ghost' })}<button type="submit" class="button primary">Save</button></div></form>`,
     );
+    $('#settings-rename-form input[name=name]', dialog)?.focus();
     $('#settings-rename-form', dialog).addEventListener(
       'submit',
       async (event) => {
@@ -1449,10 +1471,22 @@ function openModelPicker(target) {
   control.append(pop);
   const input = $('input', pop),
     list = $('.model-picker-list', pop);
+  let activeIndex = 0;
+  const highlight = () => {
+    const rows = $$('.model-picker-row', list);
+    activeIndex = Math.max(0, Math.min(activeIndex, rows.length - 1));
+    rows.forEach((row, idx) =>
+      row.classList.toggle('active', idx === activeIndex),
+    );
+  };
   const update = () => {
     const query = input.value.toLowerCase().trim();
     const models = state.connections.connections.filter((c) =>
       `${c.label} ${c.model}`.toLowerCase().includes(query),
+    );
+    activeIndex = Math.max(
+      0,
+      models.findIndex((c) => c.id === state.connections.activeConnection),
     );
     list.innerHTML = models.length
       ? models
@@ -1462,10 +1496,50 @@ function openModelPicker(target) {
           )
           .join('')
       : '<div class="model-picker-empty">No models match.</div>';
+    highlight();
   };
   input.addEventListener('input', update);
+  input.addEventListener('keydown', (event) => {
+    const rows = $$('.model-picker-row', list);
+    if (!rows.length) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      activeIndex = (activeIndex + 1) % rows.length;
+      highlight();
+      rows[activeIndex]?.scrollIntoView?.({ block: 'nearest' });
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      activeIndex = (activeIndex - 1 + rows.length) % rows.length;
+      highlight();
+      rows[activeIndex]?.scrollIntoView?.({ block: 'nearest' });
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      rows[activeIndex]?.click();
+    }
+  });
   update();
   input.focus();
+}
+
+function toggleSidebar(force) {
+  state.collapsed = force ?? !state.collapsed;
+  const shell = $('.app-shell');
+  if (!shell) {
+    render();
+    return;
+  }
+  shell.classList.toggle('collapsed', state.collapsed);
+  const host = $('.topbar') || $('.graph-toolbar');
+  if (!host) return;
+  const existing = $('[data-action="toggle-sidebar"]', host);
+  if (state.collapsed && !existing) {
+    host.insertAdjacentHTML(
+      'afterbegin',
+      ib('panel', 'toggle-sidebar', 'Open sidebar'),
+    );
+  } else if (!state.collapsed && existing) {
+    existing.remove();
+  }
 }
 
 function newProjectDialog() {
@@ -1916,6 +1990,61 @@ document.addEventListener('keydown', (event) => {
       render();
       return;
     }
+    if (event.target.id === 'session-search') {
+      if (state.sidebarQuery) {
+        state.sidebarQuery = '';
+        event.target.value = '';
+        $('#sidebar-rows').innerHTML = sessionRows();
+        event.target
+          .closest('.session-search-box')
+          ?.querySelector('[data-action="clear-sidebar-search"]')
+          ?.remove();
+      } else {
+        event.target.blur();
+      }
+      return;
+    }
+    if (!dialog.open && state.view === 'graph' && state.graph.selected) {
+      $('#graph-close-detail')?.click();
+      return;
+    }
+  }
+  if ((event.metaKey || event.ctrlKey) && event.key === '\\' && !dialog.open) {
+    event.preventDefault();
+    toggleSidebar();
+    return;
+  }
+  const editing = Boolean(
+    event.target.closest('input,textarea,select,[contenteditable]'),
+  );
+  if (!editing && !dialog.open && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (event.key === '/' && state.project) {
+      event.preventDefault();
+      if (state.collapsed) toggleSidebar(false);
+      $('#session-search')?.focus();
+      return;
+    }
+    if (event.key === '[') {
+      event.preventDefault();
+      toggleSidebar();
+      return;
+    }
+    if (
+      state.view === 'lesson' &&
+      !state.busy &&
+      activeQuestion()?.options.length &&
+      /^[0-5]$/.test(event.key)
+    ) {
+      const value = event.key === '0' ? 'unknown' : String(Number(event.key) - 1);
+      const radio = $(`#lesson-form input[name="choice"][value="${value}"]`);
+      if (radio) {
+        event.preventDefault();
+        radio.checked = true;
+        radio.dispatchEvent(new Event('change', { bubbles: true }));
+        $('#lesson-message')?.focus();
+        return;
+      }
+    }
   }
   if (
     event.key === 'Enter' &&
@@ -2106,14 +2235,26 @@ document.addEventListener('click', async (event) => {
         closeDialog();
         await selectLesson(id, mode || null);
         break;
-      case 'clear-sidebar-search':
+      case 'clear-sidebar-search': {
         state.sidebarQuery = '';
-        render();
+        const searchInput = $('#session-search');
+        if (searchInput) {
+          searchInput.value = '';
+          $('#sidebar-rows').innerHTML = sessionRows();
+          target.remove();
+          searchInput.focus();
+        } else render();
         break;
-      case 'home-mode':
+      }
+      case 'home-mode': {
         state.homeMode = mode;
-        render();
+        const dock = $('.home-dock');
+        if (dock) {
+          dock.outerHTML = homeDock();
+          $('#home-form textarea')?.focus();
+        } else render();
         break;
+      }
       case 'practice-nodes':
         choosePracticeNodes();
         break;
@@ -2125,8 +2266,7 @@ document.addEventListener('click', async (event) => {
         await selectLesson(state.lessonId, mode);
         break;
       case 'toggle-sidebar':
-        state.collapsed = !state.collapsed;
-        render();
+        toggleSidebar();
         break;
       case 'fold-module':
         if (state.folded.has(id)) state.folded.delete(id);
