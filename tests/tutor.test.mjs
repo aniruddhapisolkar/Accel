@@ -9,6 +9,7 @@ import {
   extractJSON,
   nodeMastery,
   repairLatexControlChars,
+  runPlanner,
   runTutor,
 } from '../server/tutor.mjs';
 
@@ -450,4 +451,61 @@ test('hint requests climb one rung at a time and are recorded', async (t) => {
   assert.equal(attempts[0].verdict, 'unknown');
   assert.equal(attempts[2].verdict, 'correct');
   assert.equal(attempts[2].fresh, false);
+});
+
+test('planner sees demonstrated knowledge, progress, and materials', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-planner-digest-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const systems = [];
+  t.mock.method(globalThis, 'fetch', async (_url, opts) => {
+    systems.push(JSON.parse(opts.body).messages[0].content);
+    return Response.json({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({ reply: 'Here is a thought.', curriculum: null }),
+          },
+        },
+      ],
+    });
+  });
+  const storage = new Storage(dir);
+  const project = storage.create('Planning');
+  const lesson = project.saveCurriculum([
+    { title: 'Vectors', lessons: [{ title: 'Span' }] },
+  ])[0].lessons[0];
+  project.writeGraph({
+    nodes: [
+      {
+        id: 'node-span',
+        title: 'Span',
+        statement: 'Span is all linear combinations.',
+        lessonId: lesson.id,
+        sources: [],
+        evidence: [],
+      },
+    ],
+    edges: [],
+  });
+  project.setProgress(lesson.id, 'started');
+  const material = project.addMaterial({
+    name: 'algebra-notes.txt',
+    mime: 'text/plain',
+    data: Buffer.from('Linear combinations form the span.').toString('base64'),
+  });
+  project.writeCache(`materials/${material.id}.json`, {
+    chunks: [{ heading: 'Vector spaces', text: 'Linear combinations' }],
+  });
+  const c = normalizeConnection({
+    provider: 'custom',
+    baseUrl: 'http://127.0.0.1:1234',
+    model: 'local',
+  });
+  await runPlanner(project, c, 'What should I learn next?');
+  assert.match(systems.at(-1), /LEARNER KNOWLEDGE AND MATERIALS/);
+  assert.match(systems.at(-1), /"title":"Span"/);
+  assert.match(systems.at(-1), /"mastery":"taught"/);
+  assert.match(systems.at(-1), /"status":"started"/);
+  assert.match(systems.at(-1), /algebra-notes\.txt/);
+  assert.match(systems.at(-1), /Vector spaces/);
 });
