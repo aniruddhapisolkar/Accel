@@ -191,8 +191,10 @@ test('records answered questions in the attempt ledger', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-attempts-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   let calls = 0;
-  t.mock.method(globalThis, 'fetch', async () => {
+  const systems = [];
+  t.mock.method(globalThis, 'fetch', async (_url, opts) => {
     calls++;
+    systems.push(JSON.parse(opts.body).messages[0].content);
     const out =
       calls === 1
         ? {
@@ -226,6 +228,7 @@ test('records answered questions in the attempt ledger', async (t) => {
               demand: 'recall',
               hintRung: 0,
               breakType: 'execution',
+              surface: 'Everyday Story!',
             },
             complete: false,
           };
@@ -260,10 +263,13 @@ test('records answered questions in the attempt ledger', async (t) => {
   assert.equal(attempts[0].confidence, 80);
   assert.equal(attempts[0].breakType, 'none');
   assert.equal(attempts[0].fresh, true);
+  assert.equal(attempts[0].surface, 'everyday-story');
   assert.equal(attempts[1].fresh, false);
   assert.equal(project.snapshot().attempts.length, 2);
+  await runTutor(project, c, session.id, { message: 'continue please' });
+  assert.match(systems.at(-1), /"surfacesTried":\["everyday-story"\]/);
   project.deleteExchange(session.id, attempts[1].messageId);
-  assert.equal(project.attempts().length, 1);
+  assert.equal(project.attempts().length, 2);
 });
 
 test('cold-use states rise only on unaided fresh answers', () => {

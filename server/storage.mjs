@@ -632,6 +632,7 @@ function validateAttempts(value) {
       typeof a.surfaceHash !== 'string' ||
       a.surfaceHash.length > 64 ||
       (a.surface !== undefined &&
+        a.surface !== null &&
         (typeof a.surface !== 'string' || a.surface.length > 60))
     )
       throw new AppError('Invalid attempt record.');

@@ -31,12 +31,12 @@ const practice = fs
   .trim();
 
 const ADAPTIVE_GUIDANCE =
-  'Adapt scaffolding, hint specificity, and problem difficulty directly from the learner’s demonstrated reasoning, errors, and recentSignals rather than self-reported confidence alone. Before building advanced ideas, check PROJECT CONTEXT.knowledge and verify or refresh missing or older (daysSince >= 14) prerequisites when relevant. Use recentSignals.calibration counts of recent judged answers by confidence: sure-but-wrong usually means a wrong belief to probe at its premises, and right-but-unsure usually means fragile knowledge to recheck cold in a fresh situation. Never soften a verdict because confidence was high.';
+  'Adapt scaffolding, hint specificity, and problem difficulty directly from the learner’s demonstrated reasoning, errors, and recentSignals rather than self-reported confidence alone. Before building advanced ideas, check PROJECT CONTEXT.knowledge and verify or refresh missing or older (daysSince >= 14) prerequisites when relevant. Use recentSignals.calibration counts of recent judged answers by confidence: sure-but-wrong usually means a wrong belief to probe at its premises, and right-but-unsure usually means fragile knowledge to recheck cold in a fresh situation. Never soften a verdict because confidence was high. When posing a new question about a concept, avoid the surfaces listed in surfacesTried for that concept in PROJECT CONTEXT: choose a kind of situation not yet tried for it.';
 
 const TEACHING = `You teach for understanding, not exposure. Begin by calibrating what the learner already knows; ask a focused diagnostic question if needed. Work toward the selected curriculum lesson. Build from a foundation the learner understands, motivate every new idea, teach one reasoning step, and ask one concise comprehension check before building on it. Prefer open predictions when the learner can discover the next step, and clear exposition when they cannot. Check actual reasoning, not recognition. If a check fails, diagnose the first misunderstanding and repair it before continuing. Do not rush or overwhelm the learner. ${ADAPTIVE_GUIDANCE} Follow the pedagogical principles below, but speak naturally, never expose internal labels or tool names. Use Markdown and LaTeX math where useful. Keep each turn focused, with one question at a time. If the learner asks to go deeper, follow them while respecting the course goal.\n\n${method}`;
 const PRACTICE = `Use the following original LearnHarness practice methodology. Implement its tool mechanics as natural-language messages, not tool calls. Give one well-posed problem at a time. Do not reveal the solution before the learner attempts it or explicitly asks. Diagnose the first error, offer the smallest necessary hint, and adapt the next problem to the learner's evidence. ${ADAPTIVE_GUIDANCE} Do not pose a new problem until the learner asks to move on after the current one is resolved. Use Markdown and LaTeX math.\n\n${practice}`;
 
-const OUTPUT_CONTRACT = `Respond with a single JSON object, without a code fence, matching this shape: {"reply":"learner-facing Markdown", "question":{"kind":"prediction|check|practice","prompt":"one learner-facing question in Markdown","options":["choice 1","choice 2","choice 3"]}, "knowledge":[{"title":"concise concept or proposition name", "statement":"precise claim the learner has demonstrated", "premises":["exact existing node IDs or titles of new knowledge entries"]}], "assessment":{"verdict":"correct|partial|wrong|unknown","target":"exact existing node ID or title of a knowledge entry added in this same reply, or empty","demand":"recall|discrimination|composition","hintRung":0,"breakType":"none|cue|discrimination|execution|careless|structural"}, "complete":false}. The learner sees reply and the question in a separate answer card. Use question for the next prediction, comprehension check, or practice problem; omit it (or set null) when no question is needed. For open-ended questions and problems, use an empty options array. For multiple-choice checks, write two to five plausible options when useful, without an answer key; the app adds an explicit I don't know option. Do not repeat the question in reply. The learner may submit their choice, confidence, and reasoning, or ask for clarification. Use the reasoning as evidence, not confidence alone. The knowledge map stores propositions and reasoning links, not ability ratings. Only add a knowledge claim when the learner's actual answer demonstrates it; never add merely because you explained it, because the curriculum lists it, or because you asked a question. Use an empty knowledge array until evidence exists. Premises must be logical dependencies of the claim, not just nearby topics. Use exact node IDs when available. Set complete=true only when the lesson's objectives have been demonstrated, or the learner explicitly confirms completion. Do not output answer keys in hidden metadata. When the learner has just answered your previous question, also fill assessment by judging their actual answer (never confidence alone): verdict is how their answer did, target is the concept that answer was about, demand is the kind of demand your previous question made, hintRung is the deepest hint this answer needed (0 for none), and breakType says where a wrong or partial answer first broke (none when correct). When they have not just answered a question, use verdict unknown, empty target, demand recall, hintRung 0, breakType none. JSON-escape backslashes in LaTeX, and put Markdown line breaks in JSON strings.`;
+const OUTPUT_CONTRACT = `Respond with a single JSON object, without a code fence, matching this shape: {"reply":"learner-facing Markdown", "question":{"kind":"prediction|check|practice","prompt":"one learner-facing question in Markdown","options":["choice 1","choice 2","choice 3"]}, "knowledge":[{"title":"concise concept or proposition name", "statement":"precise claim the learner has demonstrated", "premises":["exact existing node IDs or titles of new knowledge entries"]}], "assessment":{"verdict":"correct|partial|wrong|unknown","target":"exact existing node ID or title of a knowledge entry added in this same reply, or empty","demand":"recall|discrimination|composition","hintRung":0,"breakType":"none|cue|discrimination|execution|careless|structural","surface":"short-tag-naming-the-kind-of-situation-in-your-previous-question"}, "complete":false}. The learner sees reply and the question in a separate answer card. Use question for the next prediction, comprehension check, or practice problem; omit it (or set null) when no question is needed. For open-ended questions and problems, use an empty options array. For multiple-choice checks, write two to five plausible options when useful, without an answer key; the app adds an explicit I don't know option. Do not repeat the question in reply. The learner may submit their choice, confidence, and reasoning, or ask for clarification. Use the reasoning as evidence, not confidence alone. The knowledge map stores propositions and reasoning links, not ability ratings. Only add a knowledge claim when the learner's actual answer demonstrates it; never add merely because you explained it, because the curriculum lists it, or because you asked a question. Use an empty knowledge array until evidence exists. Premises must be logical dependencies of the claim, not just nearby topics. Use exact node IDs when available. Set complete=true only when the lesson's objectives have been demonstrated, or the learner explicitly confirms completion. Do not output answer keys in hidden metadata. When the learner has just answered your previous question, also fill assessment by judging their actual answer (never confidence alone): verdict is how their answer did, target is the concept that answer was about, demand is the kind of demand your previous question made, hintRung is the deepest hint this answer needed (0 for none), and breakType says where a wrong or partial answer first broke (none when correct), and surface is a short tag for the kind of situation your previous question used, such as formal-symbolic, everyday-story, numbers-only, or a real-world case, reusing the same tag for the same kind. When they have not just answered a question, use verdict unknown, empty target, demand recall, hintRung 0, breakType none. JSON-escape backslashes in LaTeX, and put Markdown line breaks in JSON strings.`;
 
 function extractBalancedObject(text) {
   const start = text.indexOf('{');
@@ -613,6 +613,16 @@ function learnedContext(graph, curriculum, lesson, queryText, attempts = []) {
         statement: n.statement,
         mastery: mastery.state,
         ...(coldDaysAgo !== undefined ? { coldDaysAgo } : {}),
+        ...(() => {
+          const tried = [
+            ...new Set(
+              attempts
+                .filter((x) => x.nodeId === n.id && x.surface)
+                .map((x) => x.surface),
+            ),
+          ].slice(-4);
+          return tried.length ? { surfacesTried: tried } : {};
+        })(),
         ...(lessonName ? { lesson: lessonName } : {}),
         ...(premises?.length ? { premises } : {}),
         ...(daysSince !== undefined ? { daysSince } : {}),
@@ -980,6 +990,14 @@ function assessmentFromModel(value) {
         ? Math.min(5, value.hintRung)
         : 0,
     breakType: ATTEMPT_BREAKS.includes(value.breakType) ? value.breakType : '',
+    surface:
+      typeof value.surface === 'string'
+        ? value.surface
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 24)
+        : '',
   };
 }
 function recordAttempt(
@@ -1047,9 +1065,13 @@ function recordAttempt(
   const sameConcept = (x) =>
     (node && x.nodeId === node.id) ||
     (!!nodeTitle && x.nodeTitle.toLowerCase() === nodeTitle.toLowerCase());
-  const fresh = !project
-    .attempts()
-    .some((x) => sameConcept(x) && x.surfaceHash === surfaceHash);
+  const surfaceTag = assessed?.surface || '';
+  const priorAttempts = project.attempts();
+  const fresh = surfaceTag
+    ? !priorAttempts.some((x) => sameConcept(x) && x.surface === surfaceTag)
+    : !priorAttempts.some(
+        (x) => sameConcept(x) && x.surfaceHash === surfaceHash,
+      );
   const attempt = {
     id: randomUUID(),
     at: new Date().toISOString(),
@@ -1074,6 +1096,7 @@ function recordAttempt(
     kind: previousQuestion.kind || '',
     confidence,
     fresh,
+    surface: surfaceTag || null,
     surfaceHash,
   };
   project.recordAttempt(attempt);
