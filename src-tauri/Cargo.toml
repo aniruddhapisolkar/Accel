@@ -1,6 +1,6 @@
 [package]
 name = "accel"
-version = "0.1.0"
+version = "0.2.0"
 description = "A quiet, local-first learning workspace."
 authors = ["Aniruddha Pisolkar"]
 license = "AGPL-3.0-only"
@@ -16,9 +16,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
-tauri-plugin-dialog = "2"
 axum = "0.8"
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time", "io-util"] }
 tokio-util = "0.7"
 futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
@@ -34,3 +33,10 @@ regex = "1"
 dirs = "6"
 rfd = "0.15"
 flate2 = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

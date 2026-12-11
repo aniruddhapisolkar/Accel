@@ -113,3 +113,73 @@ test('a scanned PDF explains which model can read it instead of failing at the p
     },
   );
 });
+
+test('caches document index, uses page-indexed excerpts on native PDF follow-ups, and cleans cache on delete', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-mat-cache-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const payloads = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    payloads.push(JSON.parse(options.body));
+    return Response.json({
+      choices: [
+        { message: { content: JSON.stringify({ reply: 'Analyzed.', knowledge: [] }) } },
+      ],
+    });
+  });
+
+  const storage = new Storage(dir);
+  const project = storage.create('Large Docs');
+  const lesson = project.saveCurriculum([
+    { title: 'Analysis', lessons: [{ title: 'Measure theory' }] },
+  ])[0].lessons[0];
+  const session = project.newSession(lesson.id, 'learn');
+
+  // >64 KB text-layer PDF across multiple pages triggers cached follow-up excerpting.
+  const pageBlocks = [];
+  for (let p = 1; p <= 8; p++) {
+    const body =
+      p === 6
+        ? 'Lebesgue dominated convergence theorem proof bounds integrable sequences. '.repeat(220)
+        : `General background definitions on page ${p}. `.repeat(260);
+    pageBlocks.push(
+      `${p * 2} 0 obj << /Type /Page /Contents ${p * 2 + 1} 0 R >> endobj\n` +
+        `${p * 2 + 1} 0 obj << /Length ${body.length + 12} >> stream\nBT (${body}) Tj ET\nendstream endobj`,
+    );
+  }
+  const bigPdf = Buffer.from(`%PDF-1.4\n${pageBlocks.join('\n')}\n%%EOF`);
+  assert.ok(bigPdf.length > 64 * 1024);
+  const pdfMat = project.addMaterial({
+    name: 'measure.pdf',
+    mime: 'application/pdf',
+    data: bigPdf.toString('base64'),
+  });
+
+  const openai = normalizeConnection({
+    provider: 'openai',
+    apiKey: 'key',
+    model: 'gpt',
+  });
+
+  // Turn 1 sends the native PDF attachment.
+  await runTutor(project, openai, session.id, {
+    message: 'Introduce measure theory',
+    materialIds: [pdfMat.id],
+  });
+  const firstParts = payloads[0].messages.at(-1).content;
+  assert.ok(Array.isArray(firstParts));
+  assert.equal(firstParts[1].type, 'file');
+
+  // Turn 2 avoids re-uploading the multi-page native PDF binary and retrieves relevant page excerpts.
+  await runTutor(project, openai, session.id, {
+    message: 'Explain dominated convergence on page 6',
+    materialIds: [pdfMat.id],
+  });
+  assert.equal(typeof payloads[1].messages.at(-1).content, 'string');
+  assert.match(payloads[1].messages[0].content, /retrieved locally on follow-up turn/);
+  assert.match(payloads[1].messages[0].content, /\[p\. 6\]/);
+  assert.ok(project.readCache(`materials/${pdfMat.id}.json`));
+
+  // Deleting material cleans its cached chunk index too.
+  project.deleteMaterial(pdfMat.id);
+  assert.equal(project.readCache(`materials/${pdfMat.id}.json`), null);
+});

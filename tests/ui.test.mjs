@@ -232,25 +232,25 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
   }
   const heading = (text) =>
     $$('h1,h2,h3').some((h) => h.textContent.trim() === text);
-  let source = fs.readFileSync(path.join(repo, 'web/app.js'), 'utf8');
-  for (const [from, to] of [
-    ['/vendor/marked.js', 'node_modules/marked/lib/marked.esm.js'],
-    ['/vendor/purify.js', 'node_modules/dompurify/dist/purify.es.mjs'],
-    ['/vendor/katex.js', 'node_modules/katex/dist/katex.mjs'],
-    ['/graph.js', 'web/graph.js'],
-  ])
-    source = source
-      .replace(
-        `'${from}'`,
-        JSON.stringify(pathToFileURL(path.join(repo, to)).href),
-      )
-      .replace(
-        `"${from}"`,
-        JSON.stringify(pathToFileURL(path.join(repo, to)).href),
-      );
-  await import(
-    `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
-  );
+  const tmpWeb = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-web-'));
+  for (const file of fs.readdirSync(path.join(repo, 'web'))) {
+    if (!file.endsWith('.js')) continue;
+    let code = fs.readFileSync(path.join(repo, 'web', file), 'utf8');
+    if (file === 'markdown.js') {
+      for (const [from, to] of [
+        ['/vendor/marked.js', 'node_modules/marked/lib/marked.esm.js'],
+        ['/vendor/purify.js', 'node_modules/dompurify/dist/purify.es.mjs'],
+        ['/vendor/katex.js', 'node_modules/katex/dist/katex.mjs'],
+      ]) {
+        code = code
+          .replace(`'${from}'`, JSON.stringify(pathToFileURL(path.join(repo, to)).href))
+          .replace(`"${from}"`, JSON.stringify(pathToFileURL(path.join(repo, to)).href));
+      }
+    }
+    fs.writeFileSync(path.join(tmpWeb, file), code);
+  }
+  await import(pathToFileURL(path.join(tmpWeb, 'app.js')).href);
+  t.after(() => fs.rmSync(tmpWeb, { recursive: true, force: true }));
   await wait(() => heading('Knowledge map'), 'graph home');
   assert.equal($('.wordmark').textContent, 'Accel');
   assert.equal($('.brand svg'), null);
@@ -465,4 +465,19 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
     'history clear',
   );
   assert.equal($$('[data-action="manage-history"]').length, 0);
+
+  // Close settings, verify scoped toggle-plan, study note creation + Undo after deletion.
+  click('[data-action="close-dialog"]');
+  click('[data-action="go"][data-view="materials"]');
+  await wait(() => $('.window-title')?.textContent === 'Study materials', 'materials page');
+  click('[data-action="new-note"]');
+  fill('#modal-form [name=title]', 'Undoable note');
+  fill('#modal-form [name=body]', 'Important identity');
+  submit('#modal-form');
+  await wait(() => $$('.note-row').some((r) => r.textContent.includes('Undoable note')), 'note created');
+  click('.note-row [data-action="delete-note"]');
+  submit('#modal-form');
+  await wait(() => $('#toast-undo'), 'undo toast shown');
+  click('#toast-undo');
+  await wait(() => $$('.note-row').some((r) => r.textContent.includes('Undoable note')), 'note restored via undo');
 });

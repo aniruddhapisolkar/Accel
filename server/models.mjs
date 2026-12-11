@@ -28,7 +28,7 @@ export function normalizeConnection(input, previous = null, needModel = true) {
   const provider = input.provider;
   const rawKey = input.apiKey === undefined ? previous?.apiKey : input.apiKey;
   const apiKey = typeof rawKey === 'string' ? rawKey.trim() : '';
-  if (apiKey.length > 12000 || /[\r\n]/.test(apiKey))
+  if (apiKey.length > 12000 || /[^\x20-\x7e]/.test(apiKey))
     throw new AppError('Invalid API key.');
   if (provider !== 'custom' && !apiKey)
     throw new AppError('Enter your API key.');
@@ -102,6 +102,8 @@ function isOpenCode(c) {
   );
 }
 function requestHeaders(c, conversationId) {
+  if (c.apiKey && /[^\x20-\x7e]/.test(c.apiKey))
+    throw new AppError('Invalid API key.');
   const h = { 'content-type': 'application/json' };
   if (c.provider === 'anthropic') {
     h['x-api-key'] = c.apiKey;
@@ -109,7 +111,7 @@ function requestHeaders(c, conversationId) {
   } else if (c.provider === 'google') h['x-goog-api-key'] = c.apiKey;
   else if (c.apiKey) h.authorization = `Bearer ${c.apiKey}`;
   if (isOpenCode(c)) {
-    h['user-agent'] = 'accel/0.1.0';
+    h['user-agent'] = 'accel/0.2.0';
     // Opaque, stable within this connection and conversation; no learner data
     // or raw project identifiers need to be sent as routing metadata.
     h['x-opencode-session'] = `ses_${createHash('sha256')
@@ -149,10 +151,169 @@ function pause(ms, signal) {
   });
 }
 
+async function readStreamIdle(reader, signal, idleMs) {
+  let timer;
+  let onAbort;
+  const idle = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new AppError('The model did not respond in time.', 502)),
+      idleMs,
+    );
+  });
+  const abortPromise = signal
+    ? new Promise((_, reject) => {
+        if (signal.aborted) {
+          reject(new AppError('Generation cancelled.', 499));
+          return;
+        }
+        onAbort = () => reject(new AppError('Generation cancelled.', 499));
+        signal.addEventListener('abort', onAbort, { once: true });
+      })
+    : null;
+  try {
+    return await (abortPromise
+      ? Promise.race([reader.read(), idle, abortPromise])
+      : Promise.race([reader.read(), idle]));
+  } finally {
+    clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+function extractDeltaFromSSE(provider, payload) {
+  if (!payload || typeof payload !== 'object') return '';
+  if (provider === 'anthropic') {
+    if (payload.type === 'error') {
+      const msg = payload.error?.message || 'Provider streaming error.';
+      throw new AppError(String(msg).slice(0, 600), 502);
+    }
+    if (
+      payload.type === 'content_block_delta' &&
+      payload.delta?.type === 'text_delta' &&
+      typeof payload.delta.text === 'string'
+    )
+      return payload.delta.text;
+    return '';
+  }
+  if (provider === 'google') {
+    if (payload.error?.message)
+      throw new AppError(String(payload.error.message).slice(0, 600), 502);
+    const parts = payload.candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) return '';
+    return parts
+      .filter((p) => !p.thought && typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('');
+  }
+  if (payload.error?.message)
+    throw new AppError(String(payload.error.message).slice(0, 600), 502);
+  const delta = payload.choices?.[0]?.delta?.content;
+  if (typeof delta === 'string') return delta;
+  if (Array.isArray(delta))
+    return delta
+      .filter((p) => typeof p?.text === 'string')
+      .map((p) => p.text)
+      .join('');
+  const full = payload.choices?.[0]?.message?.content;
+  if (typeof full === 'string') return full;
+  if (Array.isArray(full))
+    return full
+      .filter((p) => typeof p?.text === 'string')
+      .map((p) => p.text)
+      .join('\n');
+  return '';
+}
+
+function extractAnswerFromJSON(provider, result) {
+  if (provider === 'anthropic') {
+    return result.content
+      ?.filter((b) => b.type === 'text')
+      .map((b) => b.text)
+      .join('\n');
+  }
+  if (provider === 'google') {
+    return result.candidates?.[0]?.content?.parts
+      ?.filter((p) => !p.thought && typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('\n');
+  }
+  const content = result.choices?.[0]?.message?.content;
+  return Array.isArray(content)
+    ? content
+        .filter((p) => typeof p.text === 'string')
+        .map((p) => p.text)
+        .join('\n')
+    : content;
+}
+
+async function readSSEAnswer(c, response, { signal, timeout, onDelta }) {
+  if (!response.body)
+    throw new AppError('The provider returned an empty stream.', 502);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let full = '';
+  const idleMs = Math.min(timeout, 90000);
+  const consumeLine = (line) => {
+    const trimmed = line.replace(/\r$/, '');
+    if (!trimmed.startsWith('data:')) return false;
+    const data = trimmed.slice(5).trimStart();
+    if (!data || data === '[DONE]') return data === '[DONE]';
+    let parsed;
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      return false;
+    }
+    const piece = extractDeltaFromSSE(c.provider, parsed);
+    if (piece) {
+      full += piece;
+      onDelta?.(piece);
+    }
+    return false;
+  };
+  try {
+    for (;;) {
+      const { done, value } = await readStreamIdle(reader, signal, idleMs);
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, nl);
+        buffer = buffer.slice(nl + 1);
+        if (consumeLine(line)) return full;
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer) {
+      for (const line of buffer.split('\n')) {
+        if (consumeLine(line)) break;
+      }
+    }
+    return full;
+  } catch (error) {
+    if (signal?.aborted) throw new AppError('Generation cancelled.', 499);
+    if (error instanceof AppError) {
+      if (c.apiKey)
+        error.message = error.message.split(c.apiKey).join('[redacted]');
+      if (!full) error.retryable = error.status === 502 && !/in time/.test(error.message);
+      throw error;
+    }
+    const failure = new AppError(
+      'The provider connection dropped before the response finished.',
+      502,
+    );
+    failure.retryable = !full;
+    throw failure;
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
 async function requestOnce(
   c,
   endpoint,
-  { body, signal, conversationId, timeout },
+  { body, signal, conversationId, timeout, onDelta },
 ) {
   let response;
   try {
@@ -168,6 +329,7 @@ async function requestOnce(
     });
   } catch (error) {
     if (signal?.aborted) throw new AppError('Generation cancelled.', 499);
+    if (error instanceof AppError) throw error;
     const timedOut = error.name === 'TimeoutError';
     const failure = new AppError(
       timedOut
@@ -178,6 +340,16 @@ async function requestOnce(
     // A dropped connection is worth another try; a whole-request timeout is not.
     failure.retryable = !timedOut;
     throw failure;
+  }
+  const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+  const retryAfter = response.headers.get('retry-after');
+  if (response.ok && onDelta && contentType.includes('text/event-stream')) {
+    const streamed = await readSSEAnswer(c, response, {
+      signal,
+      timeout,
+      onDelta,
+    });
+    return { __streamedText: streamed };
   }
   let text = '';
   try {
@@ -197,7 +369,6 @@ async function requestOnce(
   } catch {
     result = null;
   }
-  const retryAfter = response.headers.get('retry-after');
   if (!response.ok) {
     let message = String(
       result?.error?.message ||
@@ -225,7 +396,7 @@ async function requestOnce(
 async function request(
   c,
   endpoint,
-  { signal, timeout = 180000, attempts = ATTEMPTS, ...rest } = {},
+  { signal, timeout = 180000, attempts = ATTEMPTS, onReset, ...rest } = {},
 ) {
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -237,6 +408,7 @@ async function request(
         signal?.aborted
       )
         throw error;
+      onReset?.();
       await pause(retryDelay(attempt, error.retryAfter), signal);
     }
   }
@@ -333,33 +505,36 @@ async function generateOnce(
   connection,
   system,
   messages,
-  { signal, test = false, conversationId } = {},
+  { signal, test = false, conversationId, onDelta, onReset } = {},
 ) {
   const model = connection.model;
-  let answer;
+  const stream = Boolean(onDelta) && !test;
+  let result;
   if (connection.provider === 'anthropic') {
-    const result = await request(connection, '/messages', {
+    result = await request(connection, '/messages', {
       signal,
+      onDelta: stream ? onDelta : undefined,
+      onReset: stream ? onReset : undefined,
       body: {
         model,
         system,
         max_tokens: test ? 128 : 8192,
+        ...(stream ? { stream: true } : {}),
         messages: messages.map((m) => ({
           role: m.role,
           content: anthropicContent(m),
         })),
       },
     });
-    answer = result.content
-      ?.filter((b) => b.type === 'text')
-      .map((b) => b.text)
-      .join('\n');
   } else if (connection.provider === 'google') {
-    const result = await request(
+    const methodName = stream ? 'streamGenerateContent?alt=sse' : 'generateContent';
+    result = await request(
       connection,
-      `/models/${encodeURIComponent(model.replace(/^models\//, ''))}:generateContent`,
+      `/models/${encodeURIComponent(model.replace(/^models\//, ''))}:${methodName}`,
       {
         signal,
+        onDelta: stream ? onDelta : undefined,
+        onReset: stream ? onReset : undefined,
         body: {
           systemInstruction: { parts: [{ text: system }] },
           contents: messages.map(geminiContent),
@@ -367,19 +542,18 @@ async function generateOnce(
         },
       },
     );
-    answer = result.candidates?.[0]?.content?.parts
-      ?.filter((p) => !p.thought && typeof p.text === 'string')
-      .map((p) => p.text)
-      .join('\n');
   } else {
     const endpoint = nativeOpenCode(connection)
       ? '/openai/v1/chat/completions'
       : '/chat/completions';
-    const result = await request(connection, endpoint, {
+    result = await request(connection, endpoint, {
       signal,
       conversationId,
+      onDelta: stream ? onDelta : undefined,
+      onReset: stream ? onReset : undefined,
       body: {
         model,
+        ...(stream ? { stream: true } : {}),
         messages: [
           { role: 'system', content: system },
           ...messages.map((m) => ({ role: m.role, content: openAIContent(m) })),
@@ -391,13 +565,15 @@ async function generateOnce(
           : {}),
       },
     });
-    const content = result.choices?.[0]?.message?.content;
-    answer = Array.isArray(content)
-      ? content
-          .filter((p) => typeof p.text === 'string')
-          .map((p) => p.text)
-          .join('\n')
-      : content;
+  }
+  let answer;
+  if (typeof result?.__streamedText === 'string') {
+    answer = result.__streamedText;
+  } else {
+    answer = extractAnswerFromJSON(connection.provider, result);
+    if (stream && typeof answer === 'string' && answer.trim()) {
+      onDelta?.(answer);
+    }
   }
   if (typeof answer !== 'string' || !answer.trim())
     throw new AppError(
@@ -422,6 +598,7 @@ export async function generate(connection, system, messages, options = {}) {
       !options.test &&
       !options.signal?.aborted;
     if (!retryable) throw error;
+    options.onReset?.();
     return generateOnce(connection, system, messages, options);
   }
 }

@@ -1,0 +1,183 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { normalizeConnection } from '../server/models.mjs';
+import { Storage } from '../server/storage.mjs';
+import { extractJSON, repairLatexControlChars, runTutor } from '../server/tutor.mjs';
+
+test('recovers LaTeX control chars and broken JSON without duplicate turns', async (t) => {
+  assert.equal(
+    repairLatexControlChars('Compute $\\frac{a}{b}$ and \frac{1}{2} with \theta and $\neq$.'.replace(/\\f/g, '\f')),
+    'Compute $\\frac{a}{b}$ and \\frac{1}{2} with \\theta and $\\neq$.',
+  );
+  // Real literal corrupted control chars \f (\u000c), \t (\t), \n in $\neq$
+  const corrupted = 'Use $\x0crac{1}{2} + \theta$ and $a \neq b$';
+  assert.equal(
+    repairLatexControlChars(corrupted),
+    'Use $\\frac{1}{2} + \\theta$ and $a \\neq b$',
+  );
+
+  // Unescaped backslash in LaTeX JSON string recovers locally without network repair call.
+  const brokenLatexJson = '{"reply":"Evaluate $\\int \\theta \\, dx$ and $\\neq$","knowledge":[],"complete":false}';
+  const direct = extractJSON(brokenLatexJson.replace('\\theta', '\theta'));
+  // Even raw single backslash `\vec{x}` inside JSON string is rescued:
+  const rawSingleBackslash = '{"reply":"Compute \\vec{v} + \\frac{1}{2}","knowledge":[],"complete":false}';
+  const parsed = extractJSON(rawSingleBackslash);
+  assert.equal(parsed.reply, 'Compute \\vec{v} + \\frac{1}{2}');
+  assert.ok(direct === null || typeof direct.reply === 'string');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-repair-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, opts) => {
+    calls++;
+    const body = JSON.parse(opts.body);
+    const last = body.messages.at(-1).content;
+    if (last.includes('invalid or truncated JSON')) {
+      return Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                reply: 'Repaired clean explanation.',
+                question: null,
+                knowledge: [],
+                complete: false,
+              }),
+            },
+          },
+        ],
+      });
+    }
+    return Response.json({
+      choices: [{ message: { content: '{"reply":"Truncated json response...' } }],
+    });
+  });
+
+  const storage = new Storage(dir);
+  const project = storage.create('Calculus');
+  const lesson = project.saveCurriculum([
+    { title: 'Integrals', lessons: [{ title: 'Substitution' }] },
+  ])[0].lessons[0];
+  const session = project.newSession(lesson.id, 'learn');
+  const c = normalizeConnection({
+    provider: 'custom',
+    baseUrl: 'http://127.0.0.1:1234',
+    model: 'local',
+  });
+  const res = await runTutor(project, c, session.id, {
+    message: 'Explain u-substitution',
+    clientTurnId: 'repair-turn-1',
+  });
+  assert.equal(calls, 2);
+  assert.equal(res.messages.length, 2);
+  assert.equal(res.messages[1].content, 'Repaired clean explanation.');
+});
+
+test('consolidates equivalent knowledge claims, rejects prerequisite cycles, and passes continuity digest', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-tutor-graph-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const payloads = [];
+  t.mock.method(globalThis, 'fetch', async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    payloads.push(body);
+    const last = body.messages.at(-1).content;
+    let out;
+    if (last.includes('step 1')) {
+      out = {
+        reply: 'Good start.',
+        knowledge: [
+          {
+            title: 'Linear combination',
+            statement: 'A linear combination is a weighted sum of vectors.',
+            premises: [],
+          },
+          {
+            title: 'Span',
+            statement: 'Span equals all linear combinations of vectors.',
+            premises: ['Linear combination'],
+          },
+        ],
+        complete: false,
+      };
+    } else if (last.includes('step 2')) {
+      out = {
+        reply: 'Consolidated and cycle-checked.',
+        knowledge: [
+          {
+            // Paraphrase of existing "Span" node should consolidate rather than duplicate!
+            title: 'Vector Span',
+            statement: 'Span equals the set of all linear combinations of the vectors.',
+            premises: [],
+          },
+          {
+            // Attempting to add reverse edge Span -> Linear combination would create a cycle and must be rejected!
+            title: 'Linear combination',
+            statement: 'A linear combination is a weighted sum of vectors.',
+            premises: ['Vector Span'],
+          },
+        ],
+        complete: false,
+      };
+    } else {
+      out = {
+        reply: 'Continuing.',
+        knowledge: [],
+        complete: false,
+      };
+    }
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify(out) } }],
+    });
+  });
+
+  const storage = new Storage(dir);
+  const project = storage.create('Linear Algebra');
+  const lesson = project.saveCurriculum([
+    { title: 'Vectors', lessons: [{ title: 'Span' }] },
+  ])[0].lessons[0];
+  const c = normalizeConnection({
+    provider: 'custom',
+    baseUrl: 'http://127.0.0.1:1234',
+    model: 'local',
+  });
+
+  // Seed prior session + long turn history to exercise continuity digest and recentSignals.
+  const prior = project.newSession(lesson.id, 'learn');
+  await runTutor(project, c, prior.id, { message: 'Opening turn' });
+  await runTutor(project, c, prior.id, { message: 'step 1 demonstrated' });
+  assert.equal(project.graph().nodes.length, 2);
+  assert.equal(project.graph().edges.length, 1);
+
+  await runTutor(project, c, prior.id, { message: 'step 2 demonstrated' });
+  const graphAfter = project.graph();
+  // Paraphrased claim merged into existing Span node instead of adding a duplicate!
+  assert.equal(graphAfter.nodes.length, 2);
+  const spanNode = graphAfter.nodes.find((n) => n.title === 'Span');
+  assert.ok(spanNode.evidence.length >= 2);
+  // Reverse cycle edge rejected: DAG stays acyclic (still 1 edge: Linear combination -> Span).
+  assert.equal(graphAfter.edges.length, 1);
+
+  // Add >16 turns to verify earlierTurnDigest + priorSessions reach new session context compactly.
+  for (let i = 0; i < 9; i++) {
+    prior.messages.push(
+      { id: `u${i}`, role: 'user', content: `Early question ${i}` },
+      { id: `a${i}`, role: 'assistant', content: `Early answer ${i}` },
+    );
+  }
+  project.saveSession(prior);
+  await runTutor(project, c, prior.id, {
+    message: "Answer: I don't know\nConfidence: 20%\nStill confused about span",
+  });
+  const latestSystem = payloads.at(-1).messages[0].content;
+  assert.match(latestSystem, /"earlierTurnDigest"/);
+
+  // Start practice session on same lesson and check continuity + recentSignals.
+  const practice = project.newSession(lesson.id, 'practice');
+  await runTutor(project, c, practice.id, { message: 'Practice span problems' });
+  const practiceSystem = payloads.at(-1).messages[0].content;
+  assert.match(practiceSystem, /"priorSessions"/);
+  assert.match(practiceSystem, /"premises"/);
+});

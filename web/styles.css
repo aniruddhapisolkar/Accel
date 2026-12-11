@@ -466,64 +466,6 @@ select {
   min-height: 60px;
   padding: 12px 16px;
 }
-.side-project {
-  padding: 8px 16px 12px;
-}
-.project-back {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--muted);
-  font-size: 12px;
-  padding: 0 0 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-}
-.project-back:hover {
-  color: var(--text);
-}
-.project-title {
-  font-family: var(--font-ui);
-  font-size: 20px;
-  font-weight: 600;
-  text-align: left;
-  max-width: 100%;
-  display: block;
-  line-height: 1.3;
-  padding: 0;
-}
-.side-curriculum {
-  overflow: auto;
-  flex: 1;
-  padding: 8px 8px 16px;
-  scrollbar-width: thin;
-}
-.side-heading {
-  padding: 0 6px 9px;
-}
-.side-module {
-  margin-bottom: 7px;
-}
-.module-trigger {
-  display: flex;
-  align-items: center;
-  text-align: left;
-  gap: 5px;
-  padding: 6px;
-  border-radius: 4px;
-  width: 100%;
-  font-weight: 400;
-  font-size: 12.5px;
-  color: var(--muted);
-}
-.module-trigger:hover {
-  background: var(--accent-light);
-}
-.module-trigger .icon {
-  width: 13px;
-  height: 13px;
-  color: var(--muted);
-}
 .lesson-link {
   width: 100%;
   text-align: left;
@@ -561,38 +503,6 @@ select {
 .lesson-status.complete {
   border-color: var(--success);
   background: var(--success);
-}
-.side-nav {
-  border-top: 1px solid var(--border);
-  padding: 11px 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.nav-link {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 12.5px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  text-align: left;
-  border-radius: 4px;
-  padding: 9px 10px;
-  color: var(--muted);
-}
-.nav-link:hover {
-  background: var(--accent-light);
-  color: var(--text);
-}
-.nav-link.active {
-  background: var(--accent-light);
-  color: var(--text);
-  font-weight: 400;
-}
-.nav-link .icon {
-  width: 16px;
-  height: 16px;
 }
 .main-panel {
   min-width: 0;
@@ -665,84 +575,6 @@ select {
   align-items: center;
   flex-wrap: wrap;
 }
-.library-header {
-  min-height: 60px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.library {
-  max-width: 760px;
-  margin: 0 auto;
-  padding: 48px 24px;
-}
-.library-hero {
-  margin-bottom: 24px;
-}
-.library-hero h1 {
-  font-size: 32px;
-  margin: 0;
-}
-.library-empty {
-  padding: 16px 12px;
-  margin: 0;
-}
-.project-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.project-card {
-  display: flex;
-  align-items: center;
-  text-align: left;
-  min-height: 64px;
-  width: 100%;
-  border: 1px solid transparent;
-  background: transparent;
-  border-radius: 12px;
-  padding: 12px;
-  gap: 12px;
-  transition:
-    background 0.12s,
-    border 0.12s;
-}
-.project-card:hover {
-  background: var(--accent-light);
-}
-.project-card h2 {
-  font-size: 18px;
-  font-weight: 400;
-  margin: 0;
-  line-height: 1.35;
-}
-.project-card .card-icon {
-  display: grid;
-  place-content: center;
-  width: 28px;
-  height: 28px;
-  background: transparent;
-  color: var(--muted);
-  border-radius: 8px;
-}
-.project-card .icon {
-  width: 21px;
-  height: 21px;
-}
-.project-card .project-meta {
-  display: block;
-  color: var(--muted);
-  font-size: 11px;
-}
-.overview-progress {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  margin: 20px 0 25px;
-}
 .progress-track {
   background: var(--border);
   height: 7px;
@@ -755,30 +587,6 @@ select {
   height: 100%;
   background: var(--accent);
   border-radius: 100px;
-}
-.overview-module {
-  display: flex;
-  flex-direction: column;
-  padding: 16px 0;
-  border-bottom: 1px solid var(--border);
-}
-.overview-module h3 {
-  margin-bottom: 9px;
-}
-.overview-lesson {
-  display: flex;
-  align-items: center;
-  text-align: left;
-  gap: 10px;
-  padding: 7px 8px;
-  border-radius: 6px;
-  color: var(--text);
-  font-family: var(--font-ui);
-  font-size: 16px;
-}
-.overview-lesson:hover {
-  background: var(--accent-light);
-  color: var(--text);
 }
 .module-card {
   border: 1px solid var(--border);
@@ -966,47 +774,6 @@ select {
   width: 100%;
   min-width: 0;
 }
-.lesson-head {
-  padding: 0 0 8px;
-}
-.lesson-meta {
-  gap: 8px;
-}
-.lesson-description {
-  margin: 8px 0 0;
-}
-.tabs {
-  display: flex;
-  gap: 4px;
-  border: 1px solid var(--border);
-  background: transparent;
-  padding: 2px;
-  border-radius: 8px;
-  width: max-content;
-}
-.tab {
-  padding: 6px 12px;
-  border-radius: 4px;
-  font-size: 12px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-  font-weight: 400;
-}
-.tab.active {
-  background: var(--accent-light);
-  color: var(--accent);
-}
-.session-tools {
-  border-bottom: 1px solid var(--line-subtle);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  padding: 4px 0 8px;
-  margin-bottom: 12px;
-  flex-wrap: wrap;
-}
 .session-select {
   background: transparent;
   border: 0;
@@ -1176,54 +943,6 @@ select {
   overflow-y: hidden;
   padding: 4px 0;
 }
-.composer-shell {
-  position: sticky;
-  bottom: 0;
-  width: 100%;
-  max-width: 760px;
-  margin: 0 auto;
-  padding: 12px 0 12px;
-  background: linear-gradient(transparent, var(--paper) 10%, var(--paper));
-  z-index: 5;
-}
-.composer {
-  border: 1px solid var(--border);
-  background: var(--surface);
-  border-radius: 16px;
-  padding: 12px;
-}
-.composer-label {
-  display: block;
-  margin-bottom: 8px;
-}
-.composer textarea {
-  padding: 8px;
-  min-height: 104px;
-  max-height: 270px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--paper);
-  resize: vertical;
-  display: block;
-}
-.composer textarea:focus {
-  outline: none;
-}
-.composer:focus-within {
-  border-color: var(--muted);
-}
-.composer-footer {
-  margin-top: 8px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.composer-caption {
-  font-size: 11px;
-  color: var(--muted);
-  text-align: center;
-  margin-top: 7px;
-}
 .thinking {
   display: flex;
   align-items: center;
@@ -1246,8 +965,7 @@ select {
   }
 }
 .file-row,
-.note-row,
-.connection-row {
+.note-row {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -1329,19 +1047,6 @@ select {
   font-size: 12px;
   margin: 3px 0 0;
   color: var(--muted);
-}
-.danger-zone {
-  margin-top: 36px;
-  border-top: 1px solid var(--line-subtle);
-  padding-top: 22px;
-}
-.graph-shell {
-  position: relative;
-  background: var(--paper);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-  min-height: 500px;
 }
 .graph-toolbar {
   display: flex;
@@ -1496,25 +1201,6 @@ select {
   text-decoration-color: var(--muted);
   text-underline-offset: 2px;
 }
-.graph-list {
-  padding: 10px 15px;
-  min-height: 350px;
-}
-.graph-list button {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 12px 9px;
-  border-bottom: 1px solid var(--line-subtle);
-}
-.graph-list button:hover {
-  background: var(--accent-light);
-}
-.graph-list small {
-  display: block;
-  color: var(--muted);
-  margin-top: 3px;
-}
 .graph-empty {
   height: 360px;
   display: grid;
@@ -1533,23 +1219,6 @@ select {
   font-size: 11px;
   color: var(--muted);
   padding: 10px 0;
-}
-.graph-fit {
-  white-space: nowrap;
-}
-.connection-row .provider-badge {
-  height: 36px;
-  width: 36px;
-  display: grid;
-  place-content: center;
-  border-radius: 8px;
-  background: var(--accent-light);
-  color: var(--accent);
-  font-weight: 700;
-  flex: none;
-}
-.provider-form {
-  margin-top: 16px;
 }
 .provider-presets {
   display: flex;
@@ -1642,6 +1311,9 @@ dialog::backdrop {
 #toast.failure {
   background: var(--error-surface);
 }
+#toast .text-link {
+  margin-left: 8px;
+}
 .hidden {
   display: none !important;
 }
@@ -1715,15 +1387,6 @@ dialog::backdrop {
   h1 {
     font-size: 27px;
   }
-  .library-hero h1 {
-    font-size: 32px;
-  }
-  .library {
-    padding: 35px 18px;
-  }
-  .library-header {
-    padding: 16px 18px;
-  }
   .module-card-header {
     padding: 12px 10px;
   }
@@ -1746,16 +1409,6 @@ dialog::backdrop {
     bottom: 9px;
     right: 9px;
   }
-  .session-tools .session-select {
-    max-width: 155px;
-  }
-  .composer-shell {
-    position: sticky;
-    bottom: 0;
-  }
-  .library-header .model-pill {
-    max-width: 135px;
-  }
   .dialog-body {
     padding: 16px 18px;
   }
@@ -1774,9 +1427,6 @@ dialog::backdrop {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
-}
-.graph-list button.selected {
-  background: var(--accent-light);
 }
 .proposal-changes {
   padding: 9px 10px;

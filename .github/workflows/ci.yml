@@ -31,6 +31,8 @@ jobs:
           workspaces: src-tauri
       - run: npm ci
       - run: node scripts/prepare-tauri-assets.mjs
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
   release:
     name: Publish Accel release
@@ -105,6 +107,7 @@ jobs:
         run: |
           set -euo pipefail
           app="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Accel.app"
+          lipo -archs "$app/Contents/MacOS/accel" | grep -qx "arm64"
           codesign --force --sign - "$app"
           codesign --verify --deep --strict "$app"
       - name: Package release assets
@@ -139,6 +142,10 @@ jobs:
           head=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha')
           if [[ "$head" != "$GITHUB_SHA" ]]; then
             echo "A newer commit is on main; skipping this older build."
+            exit 0
+          fi
+          if gh release list --limit 20 --json tagName,targetCommitish --jq ".[] | select(.tagName | startswith(\"v\")) | select(.targetCommitish == \"$GITHUB_SHA\") | .tagName" | grep -q .; then
+            echo "A versioned release already targets this commit; skipping build tag."
             exit 0
           fi
           tag="build-$GITHUB_SHA"

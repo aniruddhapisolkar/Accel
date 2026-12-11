@@ -168,3 +168,76 @@ test('OpenCode uses official endpoints and conversation-scoped session headers',
   await generate(local, 'system', [{ role: 'user', content: 'Hi' }], { conversationId: 'conversation' });
   assert.equal(route(), undefined);
 });
+
+test('streams incremental SSE deltas across OpenAI, Anthropic, and Gemini and resets on retry', async (t) => {
+  const sseResponse = (chunks, status = 200) =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          for (const chunk of chunks)
+            controller.enqueue(new TextEncoder().encode(chunk));
+          controller.close();
+        },
+      }),
+      { status, headers: { 'content-type': 'text/event-stream' } },
+    );
+
+  assert.throws(
+    () =>
+      normalizeConnection({
+        provider: 'openai',
+        apiKey: 'bad\u2014key',
+        model: 'gpt-test',
+      }),
+    /Invalid API key/,
+  );
+
+  let attempt = 0;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    attempt++;
+    if (url.includes('anthropic'))
+      return sseResponse([
+        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hel"}}\n\n',
+        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"lo"}}\n\n',
+      ]);
+    if (url.includes('googleapis'))
+      return sseResponse([
+        'data: {"candidates":[{"content":{"parts":[{"text":"Gem"}]}}]}\n\n',
+        'data: {"candidates":[{"content":{"parts":[{"text":"ini"}]}}]}\n\n',
+      ]);
+    if (attempt === 1)
+      return new Response('rate limited', { status: 429, headers: { 'retry-after': '0' } });
+    return sseResponse([
+      'data: {"choices":[{"delta":{"content":"Hi "}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"there"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ]);
+  });
+
+  const deltas = [];
+  let resets = 0;
+  const oa = normalizeConnection({ provider: 'openai', apiKey: 'sk-test', model: 'gpt-test' });
+  const oaReply = await generate(oa, 'sys', [{ role: 'user', content: 'hi' }], {
+    onDelta: (d) => deltas.push(d),
+    onReset: () => resets++,
+  });
+  assert.equal(oaReply, 'Hi there');
+  assert.deepEqual(deltas, ['Hi ', 'there']);
+  assert.equal(resets, 1);
+
+  const antDeltas = [];
+  const ant = normalizeConnection({ provider: 'anthropic', apiKey: 'sk-ant', model: 'claude-test' });
+  const antReply = await generate(ant, 'sys', [{ role: 'user', content: 'hi' }], {
+    onDelta: (d) => antDeltas.push(d),
+  });
+  assert.equal(antReply, 'Hello');
+  assert.deepEqual(antDeltas, ['Hel', 'lo']);
+
+  const gemDeltas = [];
+  const gem = normalizeConnection({ provider: 'google', apiKey: 'gem-key', model: 'gemini-test' });
+  const gemReply = await generate(gem, 'sys', [{ role: 'user', content: 'hi' }], {
+    onDelta: (d) => gemDeltas.push(d),
+  });
+  assert.equal(gemReply, 'Gemini');
+  assert.deepEqual(gemDeltas, ['Gem', 'ini']);
+});

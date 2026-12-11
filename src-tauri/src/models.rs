@@ -1,6 +1,7 @@
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use futures_util::StreamExt;
 use regex::Regex;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE, USER_AGENT};
 use serde::{Deserialize, Serialize};
@@ -11,7 +12,7 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
-use crate::storage::{required_text, Connection, Settings, Storage};
+use crate::storage::{required_text, Connection, Storage};
 
 const PROVIDERS: [(&str, &str, &str); 6] = [
     ("openai", "OpenAI", "https://api.openai.com/v1"),
@@ -34,7 +35,7 @@ const PROVIDERS: [(&str, &str, &str); 6] = [
     ("custom", "OpenAI-compatible", "http://localhost:11434/v1"),
 ];
 
-const USER_AGENT_VALUE: &str = "accel/0.1.0";
+const USER_AGENT_VALUE: &str = "accel/0.2.0";
 const DISCOVER_TIMEOUT_MS: u64 = 20_000;
 const GENERATE_TIMEOUT_MS: u64 = 180_000;
 
@@ -103,12 +104,11 @@ pub fn normalize_connection(
         None => previous
             .map(|p| p.api_key.trim().to_string())
             .unwrap_or_default(),
-        Some(v) => v
-            .as_str()
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default(),
+        Some(v) => v.as_str().map(|s| s.trim().to_string()).unwrap_or_default(),
     };
-    if api_key.chars().count() > 12_000 || api_key.contains('\r') || api_key.contains('\n') {
+    if api_key.encode_utf16().count() > 12_000
+        || api_key.chars().any(|c| !matches!(c as u32, 0x20..=0x7E))
+    {
         return Err(AppError::bad_request("Invalid API key."));
     }
     if provider != "custom" && api_key.is_empty() {
@@ -220,10 +220,8 @@ fn opencode_custom_re() -> &'static Regex {
 fn excluded_model_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(
-            r"(?i)embedding|moderation|whisper|^tts|dall-e|^gpt-image|audio|realtime|rerank",
-        )
-        .unwrap()
+        Regex::new(r"(?i)embedding|moderation|whisper|^tts|dall-e|^gpt-image|audio|realtime|rerank")
+            .unwrap()
     })
 }
 
@@ -243,10 +241,7 @@ fn request_headers(c: &Connection, conversation_id: Option<&str>) -> AppResult<H
             HeaderValue::from_str(&c.api_key)
                 .map_err(|_| AppError::bad_request("Invalid API key."))?,
         );
-        headers.insert(
-            "anthropic-version",
-            HeaderValue::from_static("2023-06-01"),
-        );
+        headers.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
     } else if c.provider == "google" {
         headers.insert(
             "x-goog-api-key",
@@ -288,6 +283,21 @@ fn request_headers(c: &Connection, conversation_id: Option<&str>) -> AppResult<H
 const RETRY_STATUS: [u16; 11] = [408, 409, 425, 429, 500, 502, 503, 504, 522, 524, 529];
 const REQUEST_ATTEMPTS: usize = 3;
 
+#[derive(Debug, Clone)]
+pub enum StreamEvent {
+    Status(String),
+    Delta(String),
+    Reset,
+}
+
+pub type StreamCallback = Arc<dyn Fn(StreamEvent) + Send + Sync>;
+
+struct RequestOpts<'a> {
+    body: Option<&'a Value>,
+    conversation_id: Option<&'a str>,
+    timeout_ms: u64,
+    on_event: Option<&'a StreamCallback>,
+}
 /// A failed attempt either ends the request or is worth trying again.
 enum AttemptError {
     Fatal(AppError),
@@ -297,13 +307,213 @@ enum AttemptError {
     },
 }
 
+fn redact_api_key(c: &Connection, mut message: String) -> String {
+    if !c.api_key.is_empty() {
+        message = message.replace(&c.api_key, "[redacted]");
+    }
+    message.chars().take(600).collect()
+}
+
+fn extract_delta_from_sse(provider: &str, payload: &Value) -> Result<String, AppError> {
+    if provider == "anthropic" {
+        if payload.get("type").and_then(Value::as_str) == Some("error") {
+            let msg = payload
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(Value::as_str)
+                .unwrap_or("Provider streaming error.");
+            return Err(AppError::bad_gateway(msg));
+        }
+        if payload.get("type").and_then(Value::as_str) == Some("content_block_delta") {
+            let delta = payload.get("delta");
+            if delta.and_then(|d| d.get("type")).and_then(Value::as_str) == Some("text_delta") {
+                if let Some(text) = delta.and_then(|d| d.get("text")).and_then(Value::as_str) {
+                    return Ok(text.to_string());
+                }
+            }
+        }
+        return Ok(String::new());
+    }
+    if provider == "google" {
+        if let Some(msg) = payload
+            .get("error")
+            .and_then(|e| e.get("message"))
+            .and_then(Value::as_str)
+        {
+            return Err(AppError::bad_gateway(msg));
+        }
+        if let Some(parts) = payload
+            .get("candidates")
+            .and_then(Value::as_array)
+            .and_then(|c| c.first())
+            .and_then(|c| c.get("content"))
+            .and_then(|c| c.get("parts"))
+            .and_then(Value::as_array)
+        {
+            let text = parts
+                .iter()
+                .filter(|p| !is_truthy(p.get("thought")))
+                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("");
+            return Ok(text);
+        }
+        return Ok(String::new());
+    }
+    if let Some(msg) = payload
+        .get("error")
+        .and_then(|e| e.get("message"))
+        .and_then(Value::as_str)
+    {
+        return Err(AppError::bad_gateway(msg));
+    }
+    let choice = payload
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|c| c.first());
+    if let Some(delta_content) = choice
+        .and_then(|c| c.get("delta"))
+        .and_then(|d| d.get("content"))
+    {
+        return match delta_content {
+            Value::String(s) => Ok(s.clone()),
+            Value::Array(arr) => Ok(arr
+                .iter()
+                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("")),
+            _ => Ok(String::new()),
+        };
+    }
+    if let Some(msg_content) = choice
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content"))
+    {
+        return match msg_content {
+            Value::String(s) => Ok(s.clone()),
+            Value::Array(arr) => Ok(arr
+                .iter()
+                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("\n")),
+            _ => Ok(String::new()),
+        };
+    }
+    Ok(String::new())
+}
+
+async fn read_sse_answer(
+    c: &Connection,
+    response: reqwest::Response,
+    timeout_ms: u64,
+    deadline: tokio::time::Instant,
+    on_event: &StreamCallback,
+    cancel: &CancellationToken,
+) -> Result<String, AttemptError> {
+    let idle_ms = timeout_ms.min(90_000);
+    let mut stream = response.bytes_stream();
+    let mut raw_buf = Vec::<u8>::new();
+    let mut full = String::new();
+
+    let consume_line = |line: &str, full: &mut String| -> Result<bool, AttemptError> {
+        let trimmed = line.strip_suffix('\r').unwrap_or(line);
+        let Some(rest) = trimmed.strip_prefix("data:") else {
+            return Ok(false);
+        };
+        let data = rest.trim_start();
+        if data.is_empty() {
+            return Ok(false);
+        }
+        if data == "[DONE]" {
+            return Ok(true);
+        }
+        let Ok(parsed) = serde_json::from_str::<Value>(data) else {
+            return Ok(false);
+        };
+        match extract_delta_from_sse(&c.provider, &parsed) {
+            Ok(piece) => {
+                if !piece.is_empty() {
+                    full.push_str(&piece);
+                    on_event(StreamEvent::Delta(piece));
+                }
+                Ok(false)
+            }
+            Err(err) => {
+                let error = AppError::bad_gateway(redact_api_key(c, err.message));
+                if full.is_empty() {
+                    Err(AttemptError::Transient {
+                        error,
+                        retry_after: None,
+                    })
+                } else {
+                    Err(AttemptError::Fatal(error))
+                }
+            }
+        }
+    };
+
+    loop {
+        let next_chunk = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(AttemptError::Fatal(AppError::cancelled())),
+            _ = tokio::time::sleep_until(deadline) => {
+                return Err(AttemptError::Fatal(AppError::bad_gateway("The model did not respond in time.")));
+            }
+            _ = tokio::time::sleep(Duration::from_millis(idle_ms)) => {
+                return Err(AttemptError::Fatal(AppError::bad_gateway("The model did not respond in time.")));
+            }
+            item = stream.next() => item,
+        };
+        let Some(chunk_res) = next_chunk else {
+            break;
+        };
+        let chunk = match chunk_res {
+            Ok(b) => b,
+            Err(err) => {
+                if cancel.is_cancelled() {
+                    return Err(AttemptError::Fatal(AppError::cancelled()));
+                }
+                if err.is_timeout() {
+                    return Err(AttemptError::Fatal(AppError::bad_gateway(
+                        "The model did not respond in time.",
+                    )));
+                }
+                let drop_err = AppError::bad_gateway(
+                    "The provider connection dropped before the response finished.",
+                );
+                return Err(if full.is_empty() {
+                    AttemptError::Transient {
+                        error: drop_err,
+                        retry_after: None,
+                    }
+                } else {
+                    AttemptError::Fatal(drop_err)
+                });
+            }
+        };
+        raw_buf.extend_from_slice(&chunk);
+        while let Some(pos) = raw_buf.iter().position(|&b| b == b'\n') {
+            let line_bytes: Vec<u8> = raw_buf.drain(..=pos).collect();
+            let line = String::from_utf8_lossy(&line_bytes[..line_bytes.len() - 1]);
+            if consume_line(&line, &mut full)? {
+                return Ok(full);
+            }
+        }
+    }
+
+    if !raw_buf.is_empty() {
+        let line = String::from_utf8_lossy(&raw_buf);
+        let _ = consume_line(&line, &mut full)?;
+    }
+
+    Ok(full)
+}
+
 fn retry_delay(attempt: usize, retry_after: Option<u64>) -> Duration {
     if let Some(seconds) = retry_after.filter(|value| *value > 0) {
         return Duration::from_millis(seconds.saturating_mul(1000).min(15_000));
     }
-    let base = 600u64
-        .saturating_mul(1u64 << attempt.min(4))
-        .min(8_000);
+    let base = 600u64.saturating_mul(1u64 << attempt.min(4)).min(8_000);
     let jitter = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|value| u64::from(value.subsec_nanos() % 300))
@@ -315,9 +525,7 @@ async fn request_once(
     client: &reqwest::Client,
     c: &Connection,
     endpoint: &str,
-    body: Option<&Value>,
-    conversation_id: Option<&str>,
-    timeout_ms: u64,
+    opts: &RequestOpts<'_>,
     cancel: &CancellationToken,
 ) -> Result<Value, AttemptError> {
     if cancel.is_cancelled() {
@@ -325,13 +533,13 @@ async fn request_once(
     }
 
     let url = format!("{}{}", c.base_url, endpoint);
-    let headers = request_headers(c, conversation_id).map_err(AttemptError::Fatal)?;
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
-    let mut req = match body {
+    let headers = request_headers(c, opts.conversation_id).map_err(AttemptError::Fatal)?;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(opts.timeout_ms);
+    let mut req = match opts.body {
         Some(payload) => client.post(&url).headers(headers).json(payload),
         None => client.get(&url).headers(headers),
     };
-    req = req.timeout(Duration::from_millis(timeout_ms));
+    req = req.timeout(Duration::from_millis(opts.timeout_ms));
 
     let response = tokio::select! {
         biased;
@@ -365,6 +573,11 @@ async fn request_once(
         .get("retry-after")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.trim().parse::<u64>().ok());
+    let is_sse = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));
     let retryable_status = RETRY_STATUS.contains(&status.as_u16());
     let unexpected = || {
         AppError::bad_gateway(format!(
@@ -372,6 +585,14 @@ async fn request_once(
             status.as_u16()
         ))
     };
+
+    if status.is_success() && is_sse {
+        if let Some(cb) = opts.on_event {
+            let streamed =
+                read_sse_answer(c, response, opts.timeout_ms, deadline, cb, cancel).await?;
+            return Ok(json!({ "__streamedText": streamed }));
+        }
+    }
 
     let bytes = tokio::select! {
         biased;
@@ -404,10 +625,7 @@ async fn request_once(
             }
             let error = unexpected();
             return Err(if retryable_status {
-                AttemptError::Transient {
-                    error,
-                    retry_after,
-                }
+                AttemptError::Transient { error, retry_after }
             } else {
                 AttemptError::Fatal(error)
             });
@@ -415,7 +633,7 @@ async fn request_once(
     };
 
     if !status.is_success() {
-        let mut message = result
+        let message = result
             .get("error")
             .and_then(|e| e.get("message"))
             .and_then(|m| m.as_str())
@@ -428,16 +646,9 @@ async fn request_once(
             })
             .map(str::to_string)
             .unwrap_or_else(|| format!("Provider returned HTTP {}.", status.as_u16()));
-        if !c.api_key.is_empty() {
-            message = message.replace(&c.api_key, "[redacted]");
-        }
-        let truncated: String = message.chars().take(600).collect();
-        let error = AppError::bad_gateway(truncated);
+        let error = AppError::bad_gateway(redact_api_key(c, message));
         return Err(if retryable_status {
-            AttemptError::Transient {
-                error,
-                retry_after,
-            }
+            AttemptError::Transient { error, retry_after }
         } else {
             AttemptError::Fatal(error)
         });
@@ -450,32 +661,20 @@ async fn request(
     client: &reqwest::Client,
     c: &Connection,
     endpoint: &str,
-    body: Option<&Value>,
-    conversation_id: Option<&str>,
-    timeout_ms: u64,
+    opts: RequestOpts<'_>,
     cancel: &CancellationToken,
 ) -> AppResult<Value> {
     let mut attempt = 0usize;
     loop {
-        match request_once(
-            client,
-            c,
-            endpoint,
-            body,
-            conversation_id,
-            timeout_ms,
-            cancel,
-        )
-        .await
-        {
+        match request_once(client, c, endpoint, &opts, cancel).await {
             Ok(value) => return Ok(value),
             Err(AttemptError::Fatal(error)) => return Err(error),
-            Err(AttemptError::Transient {
-                error,
-                retry_after,
-            }) => {
+            Err(AttemptError::Transient { error, retry_after }) => {
                 if attempt + 1 >= REQUEST_ATTEMPTS {
                     return Err(error);
+                }
+                if let Some(cb) = opts.on_event {
+                    cb(StreamEvent::Reset);
                 }
                 let delay = retry_delay(attempt, retry_after);
                 attempt += 1;
@@ -499,9 +698,12 @@ pub async fn discover_models(
             client,
             connection,
             "/models?pageSize=100",
-            None,
-            None,
-            DISCOVER_TIMEOUT_MS,
+            RequestOpts {
+                body: None,
+                conversation_id: None,
+                timeout_ms: DISCOVER_TIMEOUT_MS,
+                on_event: None,
+            },
             cancel,
         )
         .await?;
@@ -513,11 +715,17 @@ pub async fn discover_models(
             .filter(|m| {
                 m.get("supportedGenerationMethods")
                     .and_then(|v| v.as_array())
-                    .is_some_and(|arr| arr.iter().any(|item| item.as_str() == Some("generateContent")))
+                    .is_some_and(|arr| {
+                        arr.iter()
+                            .any(|item| item.as_str() == Some("generateContent"))
+                    })
             })
             .filter_map(|m| {
                 let raw_name = m.get("name").and_then(|v| v.as_str())?;
-                let id = raw_name.strip_prefix("models/").unwrap_or(raw_name).to_string();
+                let id = raw_name
+                    .strip_prefix("models/")
+                    .unwrap_or(raw_name)
+                    .to_string();
                 let name = m
                     .get("displayName")
                     .and_then(|v| v.as_str())
@@ -543,9 +751,12 @@ pub async fn discover_models(
         client,
         connection,
         endpoint,
-        None,
-        None,
-        DISCOVER_TIMEOUT_MS,
+        RequestOpts {
+            body: None,
+            conversation_id: None,
+            timeout_ms: DISCOVER_TIMEOUT_MS,
+            on_event: None,
+        },
         cancel,
     )
     .await?;
@@ -559,10 +770,10 @@ pub async fn discover_models(
         .filter_map(|m| {
             let id = m.get("id").and_then(|v| v.as_str())?;
             let type_ok = !is_native_oc
-                || match m.get("type").and_then(|v| v.as_str()) {
-                    None | Some("") | Some("chat") => true,
-                    _ => false,
-                };
+                || matches!(
+                    m.get("type").and_then(|v| v.as_str()),
+                    None | Some("") | Some("chat")
+                );
             if !type_ok || excluded_model_re().is_match(id) {
                 return None;
             }
@@ -704,37 +915,8 @@ fn is_truthy(v: Option<&Value>) -> bool {
     }
 }
 
-async fn generate_once(
-    client: &reqwest::Client,
-    connection: &Connection,
-    system: &str,
-    messages: &[ChatMessage],
-    test: bool,
-    conversation_id: Option<&str>,
-    cancel: &CancellationToken,
-) -> AppResult<String> {
-    let model = &connection.model;
-    let answer: Option<String> = if connection.provider == "anthropic" {
-        let msgs: Vec<Value> = messages
-            .iter()
-            .map(|m| json!({ "role": m.role, "content": anthropic_content(m) }))
-            .collect();
-        let body = json!({
-            "model": model,
-            "system": system,
-            "max_tokens": if test { 128 } else { 8192 },
-            "messages": msgs,
-        });
-        let result = request(
-            client,
-            connection,
-            "/messages",
-            Some(&body),
-            None,
-            GENERATE_TIMEOUT_MS,
-            cancel,
-        )
-        .await?;
+fn extract_json_answer(provider: &str, result: &Value) -> Option<String> {
+    if provider == "anthropic" {
         result.get("content").and_then(|v| v.as_array()).map(|arr| {
             arr.iter()
                 .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("text"))
@@ -742,25 +924,7 @@ async fn generate_once(
                 .collect::<Vec<_>>()
                 .join("\n")
         })
-    } else if connection.provider == "google" {
-        let stripped = model.strip_prefix("models/").unwrap_or(model);
-        let endpoint = format!("/models/{}:generateContent", encode_uri_component(stripped));
-        let contents: Vec<Value> = messages.iter().map(gemini_content).collect();
-        let body = json!({
-            "systemInstruction": { "parts": [{ "text": system }] },
-            "contents": contents,
-            "generationConfig": { "maxOutputTokens": if test { 512 } else { 8192 } },
-        });
-        let result = request(
-            client,
-            connection,
-            &endpoint,
-            Some(&body),
-            None,
-            GENERATE_TIMEOUT_MS,
-            cancel,
-        )
-        .await?;
+    } else if provider == "google" {
         result
             .get("candidates")
             .and_then(|c| c.as_array())
@@ -777,38 +941,6 @@ async fn generate_once(
                     .join("\n")
             })
     } else {
-        let endpoint = if native_opencode(connection) {
-            "/openai/v1/chat/completions"
-        } else {
-            "/chat/completions"
-        };
-        let mut msgs = vec![json!({ "role": "system", "content": system })];
-        for m in messages {
-            msgs.push(json!({ "role": m.role, "content": openai_content(m) }));
-        }
-        let mut body = json!({
-            "model": model,
-            "messages": msgs,
-        });
-        if test {
-            let map = body.as_object_mut().unwrap();
-            if connection.provider == "openai" {
-                map.insert("max_completion_tokens".to_string(), json!(512));
-            } else {
-                let limit = if is_opencode(connection) { 1024 } else { 128 };
-                map.insert("max_tokens".to_string(), json!(limit));
-            }
-        }
-        let result = request(
-            client,
-            connection,
-            endpoint,
-            Some(&body),
-            conversation_id,
-            GENERATE_TIMEOUT_MS,
-            cancel,
-        )
-        .await?;
         let content = result
             .get("choices")
             .and_then(|c| c.as_array())
@@ -825,12 +957,142 @@ async fn generate_once(
             ),
             _ => None,
         }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct GenerateOpts<'a> {
+    pub test: bool,
+    pub conversation_id: Option<&'a str>,
+    pub on_event: Option<&'a StreamCallback>,
+}
+
+async fn generate_once(
+    client: &reqwest::Client,
+    connection: &Connection,
+    system: &str,
+    messages: &[ChatMessage],
+    opts: &GenerateOpts<'_>,
+    cancel: &CancellationToken,
+) -> AppResult<String> {
+    let model = &connection.model;
+    let stream = opts.on_event.is_some() && !opts.test;
+    let result = if connection.provider == "anthropic" {
+        let msgs: Vec<Value> = messages
+            .iter()
+            .map(|m| json!({ "role": m.role, "content": anthropic_content(m) }))
+            .collect();
+        let mut body = json!({
+            "model": model,
+            "system": system,
+            "max_tokens": if opts.test { 128 } else { 8192 },
+            "messages": msgs,
+        });
+        if stream {
+            body.as_object_mut()
+                .unwrap()
+                .insert("stream".to_string(), json!(true));
+        }
+        request(
+            client,
+            connection,
+            "/messages",
+            RequestOpts {
+                body: Some(&body),
+                conversation_id: None,
+                timeout_ms: GENERATE_TIMEOUT_MS,
+                on_event: if stream { opts.on_event } else { None },
+            },
+            cancel,
+        )
+        .await?
+    } else if connection.provider == "google" {
+        let stripped = model.strip_prefix("models/").unwrap_or(model);
+        let method = if stream {
+            "streamGenerateContent?alt=sse"
+        } else {
+            "generateContent"
+        };
+        let endpoint = format!("/models/{}:{method}", encode_uri_component(stripped));
+        let contents: Vec<Value> = messages.iter().map(gemini_content).collect();
+        let body = json!({
+            "systemInstruction": { "parts": [{ "text": system }] },
+            "contents": contents,
+            "generationConfig": { "maxOutputTokens": if opts.test { 512 } else { 8192 } },
+        });
+        request(
+            client,
+            connection,
+            &endpoint,
+            RequestOpts {
+                body: Some(&body),
+                conversation_id: None,
+                timeout_ms: GENERATE_TIMEOUT_MS,
+                on_event: if stream { opts.on_event } else { None },
+            },
+            cancel,
+        )
+        .await?
+    } else {
+        let endpoint = if native_opencode(connection) {
+            "/openai/v1/chat/completions"
+        } else {
+            "/chat/completions"
+        };
+        let mut msgs = vec![json!({ "role": "system", "content": system })];
+        for m in messages {
+            msgs.push(json!({ "role": m.role, "content": openai_content(m) }));
+        }
+        let mut body = json!({
+            "model": model,
+            "messages": msgs,
+        });
+        if stream {
+            body.as_object_mut()
+                .unwrap()
+                .insert("stream".to_string(), json!(true));
+        }
+        if opts.test {
+            let map = body.as_object_mut().unwrap();
+            if connection.provider == "openai" {
+                map.insert("max_completion_tokens".to_string(), json!(512));
+            } else {
+                let limit = if is_opencode(connection) { 1024 } else { 128 };
+                map.insert("max_tokens".to_string(), json!(limit));
+            }
+        }
+        request(
+            client,
+            connection,
+            endpoint,
+            RequestOpts {
+                body: Some(&body),
+                conversation_id: opts.conversation_id,
+                timeout_ms: GENERATE_TIMEOUT_MS,
+                on_event: if stream { opts.on_event } else { None },
+            },
+            cancel,
+        )
+        .await?
     };
 
-    let trimmed = answer
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let answer = if let Some(streamed) = result.get("__streamedText").and_then(Value::as_str) {
+        Some(streamed.to_string())
+    } else {
+        let extracted = extract_json_answer(&connection.provider, &result);
+        if stream {
+            if let Some(ref text) = extracted {
+                if !text.trim().is_empty() {
+                    if let Some(cb) = opts.on_event {
+                        cb(StreamEvent::Delta(text.clone()));
+                    }
+                }
+            }
+        }
+        extracted
+    };
+
+    let trimmed = answer.as_deref().map(str::trim).filter(|s| !s.is_empty());
     match trimmed {
         Some(text) => Ok(text.to_string()),
         None => Err(AppError::bad_gateway(
@@ -853,31 +1115,38 @@ pub async fn generate(
     conversation_id: Option<&str>,
     cancel: &CancellationToken,
 ) -> AppResult<String> {
-    match generate_once(
+    generate_with_stream(
         client,
         connection,
         system,
         messages,
-        test,
-        conversation_id,
+        GenerateOpts {
+            test,
+            conversation_id,
+            on_event: None,
+        },
         cancel,
     )
     .await
-    {
+}
+
+pub(crate) async fn generate_with_stream(
+    client: &reqwest::Client,
+    connection: &Connection,
+    system: &str,
+    messages: &[ChatMessage],
+    opts: GenerateOpts<'_>,
+    cancel: &CancellationToken,
+) -> AppResult<String> {
+    match generate_once(client, connection, system, messages, &opts, cancel).await {
         Ok(answer) => Ok(answer),
         Err(error)
-            if !test && !cancel.is_cancelled() && error.message.starts_with(EMPTY_ANSWER) =>
+            if !opts.test && !cancel.is_cancelled() && error.message.starts_with(EMPTY_ANSWER) =>
         {
-            generate_once(
-                client,
-                connection,
-                system,
-                messages,
-                test,
-                conversation_id,
-                cancel,
-            )
-            .await
+            if let Some(cb) = opts.on_event {
+                cb(StreamEvent::Reset);
+            }
+            generate_once(client, connection, system, messages, &opts, cancel).await
         }
         Err(error) => Err(error),
     }
@@ -925,46 +1194,34 @@ pub async fn connect(
         .await?;
     }
 
-    // Reread after the network request in case another connection was changed.
-    let fresh = storage.settings()?;
-    let mut connections: Vec<Connection> = fresh
-        .connections
-        .into_iter()
-        .filter(|v| v.id != c.id)
-        .collect();
-    connections.push(c.clone());
-    storage.save_settings(&Settings {
-        connections,
-        active_connection: Some(c.id.clone()),
+    // Reread and update atomically under the settings lock.
+    storage.update_settings(|fresh| {
+        fresh.connections.retain(|v| v.id != c.id);
+        fresh.connections.push(c.clone());
+        fresh.active_connection = Some(c.id.clone());
+        Ok(())
     })?;
     Ok(public_connection(&c))
 }
 
 pub fn activate_connection(storage: &Storage, connection_id: &str) -> AppResult<Value> {
-    let mut settings = storage.settings()?;
-    if !settings.connections.iter().any(|c| c.id == connection_id) {
-        return Err(AppError::not_found("Connection not found."));
-    }
-    settings.active_connection = Some(connection_id.to_string());
-    storage.save_settings(&settings)?;
+    storage.update_settings(|settings| {
+        if !settings.connections.iter().any(|c| c.id == connection_id) {
+            return Err(AppError::not_found("Connection not found."));
+        }
+        settings.active_connection = Some(connection_id.to_string());
+        Ok(())
+    })?;
     get_connections(storage)
 }
 
 pub fn delete_connection(storage: &Storage, connection_id: &str) -> AppResult<Value> {
-    let settings = storage.settings()?;
-    let connections: Vec<Connection> = settings
-        .connections
-        .into_iter()
-        .filter(|c| c.id != connection_id)
-        .collect();
-    let active_connection = if settings.active_connection.as_deref() == Some(connection_id) {
-        connections.first().map(|c| c.id.clone())
-    } else {
-        settings.active_connection
-    };
-    storage.save_settings(&Settings {
-        connections,
-        active_connection,
+    storage.update_settings(|settings| {
+        settings.connections.retain(|c| c.id != connection_id);
+        if settings.active_connection.as_deref() == Some(connection_id) {
+            settings.active_connection = settings.connections.first().map(|c| c.id.clone());
+        }
+        Ok(())
     })?;
     get_connections(storage)
 }
@@ -972,6 +1229,7 @@ pub fn delete_connection(storage: &Storage, connection_id: &str) -> AppResult<Va
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::Settings;
     use crate::tutor::{run_planner, run_tutor};
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1071,7 +1329,7 @@ mod tests {
                 };
                 let handler = handler.clone();
                 tokio::spawn(async move {
-                    while let Some(req) = read_http_request(&mut socket).await {
+                    if let Some(req) = read_http_request(&mut socket).await {
                         let (status, val) = handler(req);
                         let body = serde_json::to_vec(&val).unwrap();
                         let resp = format!(
@@ -1080,7 +1338,6 @@ mod tests {
                         );
                         let _ = socket.write_all(resp.as_bytes()).await;
                         let _ = socket.write_all(&body).await;
-                        break;
                     }
                 });
             }
@@ -1172,7 +1429,12 @@ mod tests {
             "OpenAI reply"
         );
         assert_eq!(
-            calls.lock().unwrap().last().unwrap().header("authorization"),
+            calls
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .header("authorization"),
             Some("Bearer fake")
         );
 
@@ -1188,17 +1450,9 @@ mod tests {
             "claude-test"
         );
         assert_eq!(
-            generate(
-                &client,
-                &anthropic,
-                "system",
-                &user_msg,
-                false,
-                None,
-                &cancel
-            )
-            .await
-            .unwrap(),
+            generate(&client, &anthropic, "system", &user_msg, false, None, &cancel)
+                .await
+                .unwrap(),
             "Anthropic reply"
         );
         {
@@ -1321,7 +1575,10 @@ mod tests {
                     name: "Test Model".into()
                 }]
             );
-            assert_eq!(requests.lock().unwrap().last().unwrap().path, "/oc/v1/models");
+            assert_eq!(
+                requests.lock().unwrap().last().unwrap().path,
+                "/oc/v1/models"
+            );
             generate(
                 &client,
                 &c,
@@ -1392,7 +1649,9 @@ mod tests {
             .unwrap()[0]
             .lessons[0]
             .clone();
-        let session = project.new_session(Some(&lesson.id), Some("learn")).unwrap();
+        let session = project
+            .new_session(Some(&lesson.id), Some("learn"))
+            .unwrap();
         run_tutor(
             &client,
             &project,
@@ -1576,12 +1835,14 @@ mod tests {
         let dir = temp_dir("lifecycle");
         let storage = Storage::new(&dir).unwrap();
 
-        assert_eq!(
-            selected_connection(&storage).unwrap_err().status,
-            409
-        );
+        assert_eq!(selected_connection(&storage).unwrap_err().status, 409);
         assert!(normalize_connection(&json!({ "provider": "unknown" }), None, true).is_err());
-        assert!(normalize_connection(&json!({ "provider": "openai", "model": "gpt-4o" }), None, true).is_err());
+        assert!(normalize_connection(
+            &json!({ "provider": "openai", "model": "gpt-4o" }),
+            None,
+            true
+        )
+        .is_err());
         assert!(normalize_connection(
             &json!({ "provider": "openai", "apiKey": "bad\nkey", "model": "gpt-4o" }),
             None,
@@ -1621,7 +1882,10 @@ mod tests {
             })
             .unwrap();
 
-        assert_eq!(activate_connection(&storage, "missing").unwrap_err().status, 404);
+        assert_eq!(
+            activate_connection(&storage, "missing").unwrap_err().status,
+            404
+        );
         activate_connection(&storage, &c2.id).unwrap();
         assert_eq!(selected_connection(&storage).unwrap().id, c2.id);
 
@@ -1695,5 +1959,132 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(err.status, 499);
+    }
+
+    #[tokio::test]
+    async fn sse_streaming_and_api_key_ascii_validation() {
+        let bad = normalize_connection(
+            &json!({ "provider": "openai", "apiKey": "bad\u{2014}key", "model": "gpt-test" }),
+            None,
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(bad.status, 400);
+
+        async fn sse_openai() -> impl axum::response::IntoResponse {
+            (
+                axum::http::StatusCode::OK,
+                [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\ndata: [DONE]\n\n",
+            )
+        }
+        async fn sse_anthropic() -> impl axum::response::IntoResponse {
+            (
+                axum::http::StatusCode::OK,
+                [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Ant\"}}\n\n",
+            )
+        }
+        async fn sse_gemini() -> impl axum::response::IntoResponse {
+            (
+                axum::http::StatusCode::OK,
+                [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Gem\"}]}}]}\n\n",
+            )
+        }
+
+        let app = axum::Router::new()
+            .route("/v1/chat/completions", axum::routing::post(sse_openai))
+            .route("/v1/messages", axum::routing::post(sse_anthropic))
+            .route(
+                "/v1/models/g1:streamGenerateContent",
+                axum::routing::post(sse_gemini),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app)
+                .with_graceful_shutdown(async {
+                    let _ = rx.await;
+                })
+                .await;
+        });
+
+        let base = format!("http://127.0.0.1:{}/v1", addr.port());
+        let client = test_client();
+        let cancel = CancellationToken::new();
+        let deltas = Arc::new(Mutex::new(Vec::new()));
+        let deltas_cb = deltas.clone();
+        let cb: StreamCallback = Arc::new(move |ev| {
+            if let StreamEvent::Delta(d) = ev {
+                deltas_cb.lock().unwrap().push(d);
+            }
+        });
+        let msg = vec![ChatMessage {
+            role: "user".into(),
+            content: "hi".into(),
+            attachments: Vec::new(),
+        }];
+
+        let mut c = normalize_connection(
+            &json!({ "provider": "custom", "baseUrl": base, "model": "m" }),
+            None,
+            false,
+        )
+        .unwrap();
+        let reply = generate_with_stream(
+            &client,
+            &c,
+            "sys",
+            &msg,
+            GenerateOpts {
+                on_event: Some(&cb),
+                ..Default::default()
+            },
+            &cancel,
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply, "Hello");
+        assert_eq!(*deltas.lock().unwrap(), vec!["Hel", "lo"]);
+
+        c.provider = "anthropic".into();
+        c.api_key = "sk-ant".into();
+        deltas.lock().unwrap().clear();
+        let reply = generate_with_stream(
+            &client,
+            &c,
+            "sys",
+            &msg,
+            GenerateOpts {
+                on_event: Some(&cb),
+                ..Default::default()
+            },
+            &cancel,
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply, "Ant");
+
+        c.provider = "google".into();
+        c.model = "g1".into();
+        deltas.lock().unwrap().clear();
+        let reply = generate_with_stream(
+            &client,
+            &c,
+            "sys",
+            &msg,
+            GenerateOpts {
+                on_event: Some(&cb),
+                ..Default::default()
+            },
+            &cancel,
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply, "Gem");
+
+        let _ = tx.send(());
     }
 }

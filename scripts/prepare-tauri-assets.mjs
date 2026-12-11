@@ -7,14 +7,31 @@ import { dependenciesReady } from '../server/bootstrap.mjs';
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const VENDOR_DIR = path.join(ROOT, 'src-tauri', 'vendor');
 const VENDOR_FONTS_DIR = path.join(VENDOR_DIR, 'fonts');
+const VENDOR_DIST_DIR = path.join(VENDOR_DIR, 'dist');
 const KATEX_FONTS_DIR = path.join(ROOT, 'node_modules', 'katex', 'dist', 'fonts');
 
 const REQUIRED_SOURCES = [
-  ['node_modules/marked/lib/marked.esm.js', 'marked.js'],
-  ['node_modules/dompurify/dist/purify.es.mjs', 'purify.js'],
-  ['node_modules/katex/dist/katex.mjs', 'katex.js'],
-  ['node_modules/katex/dist/katex.min.css', 'katex.css'],
+  ['node_modules/marked/lib/marked.esm.js', 'marked.js', 'raw'],
+  ['node_modules/dompurify/dist/purify.min.js', 'purify.js', 'umd'],
+  ['node_modules/katex/dist/katex.min.js', 'katex.js', 'umd'],
+  ['node_modules/katex/dist/katex.min.css', 'katex.css', 'katex-css'],
 ];
+
+function stripSourceMapComment(source) {
+  return source.replace(/\n?\/\/# sourceMappingURL=[^\n]+\s*$/u, '');
+}
+
+function wrapUmdAsEsm(source) {
+  const clean = stripSourceMapComment(source);
+  return `const __module={exports:{}};((module,exports)=>{${clean}}).call(globalThis,__module,__module.exports);export default __module.exports;\n`;
+}
+
+function stripLegacyKatexFonts(css) {
+  return stripSourceMapComment(css).replace(
+    /,url\(fonts\/[^)]+\.(?:woff|ttf)\)\s*format\("(?:woff|truetype)"\)/g,
+    '',
+  );
+}
 
 function ensureProdDeps() {
   const ready =
@@ -45,20 +62,30 @@ function ensureProdDeps() {
 function copyVendorAssets() {
   fs.rmSync(VENDOR_DIR, { recursive: true, force: true });
   fs.mkdirSync(VENDOR_FONTS_DIR, { recursive: true });
+  fs.mkdirSync(VENDOR_DIST_DIR, { recursive: true });
+  // Tauri serves the UI over the local HTTP server; keep frontendDist minimal so web assets are never double-embedded.
+  fs.writeFileSync(path.join(VENDOR_DIST_DIR, 'index.html'), '<!doctype html><html></html>\n');
 
-  for (const [srcRel, destName] of REQUIRED_SOURCES) {
+  for (const [srcRel, destName, mode] of REQUIRED_SOURCES) {
     const src = path.join(ROOT, srcRel);
     const dest = path.join(VENDOR_DIR, destName);
     if (!fs.existsSync(src)) {
       throw new Error(`Missing vendor asset: ${srcRel}`);
     }
-    fs.copyFileSync(src, dest);
+    const raw = fs.readFileSync(src, 'utf8');
+    const out =
+      mode === 'umd'
+        ? wrapUmdAsEsm(raw)
+        : mode === 'katex-css'
+          ? stripLegacyKatexFonts(raw)
+          : stripSourceMapComment(raw);
+    fs.writeFileSync(dest, out);
   }
 
   let fontCount = 0;
   for (const entry of fs.readdirSync(KATEX_FONTS_DIR, { withFileTypes: true })) {
     if (!entry.isFile()) continue;
-    if (!/\.(?:woff2|woff|ttf)$/i.test(entry.name)) continue;
+    if (!/\.woff2$/i.test(entry.name)) continue;
     fs.copyFileSync(
       path.join(KATEX_FONTS_DIR, entry.name),
       path.join(VENDOR_FONTS_DIR, entry.name),
@@ -66,9 +93,9 @@ function copyVendorAssets() {
     fontCount++;
   }
   if (fontCount === 0) {
-    throw new Error('No KaTeX font files were found in node_modules/katex/dist/fonts.');
+    throw new Error('No KaTeX .woff2 font files were found in node_modules/katex/dist/fonts.');
   }
-  console.log(`Prepared ${REQUIRED_SOURCES.length} vendor files and ${fontCount} KaTeX fonts in src-tauri/vendor.`);
+  console.log(`Prepared ${REQUIRED_SOURCES.length} vendor files and ${fontCount} KaTeX .woff2 fonts in src-tauri/vendor.`);
 }
 
 ensureProdDeps();

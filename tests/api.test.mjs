@@ -97,6 +97,14 @@ test('complete API workflow: model setup, curriculum proposal, tutor, map, expor
   for (const asset of [
     '/',
     '/app.js',
+    '/state.js',
+    '/markdown.js',
+    '/api.js',
+    '/components.js',
+    '/dialogs.js',
+    '/curriculum.js',
+    '/lesson.js',
+    '/graph.js',
     '/styles.css',
     '/workspace.css',
     '/vendor/katex.css',
@@ -280,4 +288,175 @@ test('complete API workflow: model setup, curriculum proposal, tutor, map, expor
     headers: { origin: 'https://not-local.example' },
   });
   assert.equal(response.status, 403);
+});
+
+test('SSE streaming emits progressive reply deltas, handles clientTurnId idempotency, and aborts cleanly', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-sse-'));
+  const storage = new Storage(dir);
+  let chatCalls = 0;
+  let holdStream = null;
+  const fake = http.createServer(async (req, res) => {
+    if (req.url === '/v1/models') {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ data: [{ id: 'stream-model' }] }));
+      return;
+    }
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const payload = JSON.parse(Buffer.concat(chunks));
+    const prompt = payload.messages[0].content;
+    const last = payload.messages.at(-1).content;
+    if (prompt.includes('testing a connection')) {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message: { content: 'OK' } }] }));
+      return;
+    }
+    chatCalls++;
+    if (last === 'hold stream') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(
+        `data: ${JSON.stringify({ choices: [{ delta: { content: '{"reply":"Partial' } }] })}\n\n`,
+      );
+      await new Promise((resolve) => (holdStream = resolve));
+      if (!res.destroyed) res.end();
+      return;
+    }
+    const full = JSON.stringify({
+      reply: 'Linear span spans combinations.',
+      question: { kind: 'check', prompt: 'Try an example', options: [] },
+      knowledge: [{ title: 'Span', statement: 'All linear combinations.', premises: [] }],
+      complete: false,
+    });
+    if (payload.stream) {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      for (let i = 0; i < full.length; i += 12) {
+        res.write(
+          `data: ${JSON.stringify({ choices: [{ delta: { content: full.slice(i, i + 12) } }] })}\n\n`,
+        );
+      }
+      res.write('data: [DONE]\n\n');
+      res.end();
+    } else {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message: { content: full } }] }));
+    }
+  });
+  const provider = await listen(fake);
+  const app = createApp({ storage });
+  const base = await listen(app);
+  t.after(async () => {
+    await close(app);
+    await close(fake);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const api = async (url, method = 'GET', data) => {
+    const r = await fetch(base + url, {
+      method,
+      headers: data ? { 'content-type': 'application/json' } : {},
+      body: data ? JSON.stringify(data) : undefined,
+    });
+    const text = await r.text();
+    let json;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      throw new Error(`HTTP ${r.status} for ${method} ${url}: ${text}`);
+    }
+    if (!r.ok) {
+      throw new Error(`HTTP ${r.status} for ${method} ${url}: ${JSON.stringify(json)}`);
+    }
+    return json;
+  };
+  await api('/api/connections', 'POST', {
+    provider: 'custom',
+    baseUrl: provider + '/v1',
+    model: 'stream-model',
+  });
+  const p = await api('/api/projects', 'POST', { name: 'SSE Course' });
+  const curr = await api(`/api/projects/${p.id}/curriculum`, 'PUT', {
+    curriculum: [{ title: 'M1', lessons: [{ title: 'Span' }] }],
+  });
+  const lessonId = curr.curriculum[0].lessons[0].id;
+  const s = await api(`/api/projects/${p.id}/sessions`, 'POST', {
+    lessonId,
+    mode: 'learn',
+  });
+
+  // Stream a turn via SSE and collect delta events.
+  const sseRes = await fetch(
+    `${base}/api/projects/${p.id}/sessions/${s.id}/turn`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+      },
+      body: JSON.stringify({
+        message: 'Explain span',
+        clientTurnId: 'turn-1',
+        materialIds: [],
+      }),
+    },
+  );
+  assert.equal(sseRes.status, 200);
+  const raw = await sseRes.text();
+  assert.ok(raw.includes('event: delta'));
+  assert.ok(raw.includes('event: done'));
+  const doneLine = raw
+    .split('\n\n')
+    .find((f) => f.startsWith('event: done'))
+    .split('\n')
+    .find((l) => l.startsWith('data:'))
+    .slice(5)
+    .trim();
+  const donePayload = JSON.parse(doneLine);
+  assert.equal(donePayload.session.messages.length, 2);
+  assert.equal(
+    donePayload.session.messages[1].content,
+    'Linear span spans combinations.',
+  );
+
+  // Retry with same clientTurnId must NOT re-invoke the model or duplicate turns.
+  const callsBeforeRetry = chatCalls;
+  const retry = await api(
+    `/api/projects/${p.id}/sessions/${s.id}/turn`,
+    'POST',
+    { message: 'Explain span', clientTurnId: 'turn-1', materialIds: [] },
+  );
+  assert.equal(chatCalls, callsBeforeRetry);
+  assert.equal(retry.messages.length, 2);
+
+  // Mid-stream abort frees project lock immediately.
+  const ac = new AbortController();
+  const sseRes2 = await fetch(
+    `${base}/api/projects/${p.id}/sessions/${s.id}/turn`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+      },
+      body: JSON.stringify({
+        message: 'hold stream',
+        clientTurnId: 'turn-hold',
+        materialIds: [],
+      }),
+      signal: ac.signal,
+    },
+  );
+  const reading = sseRes2.text();
+  for (let i = 0; i < 100 && !holdStream; i++)
+    await new Promise((r) => setTimeout(r, 10));
+  assert.ok(holdStream);
+  ac.abort();
+  await assert.rejects(reading, /abort/i);
+  holdStream();
+  await new Promise((r) => setTimeout(r, 30));
+  const afterAbort = await api(
+    `/api/projects/${p.id}/sessions/${s.id}/turn`,
+    'POST',
+    { message: 'Follow-up after abort', clientTurnId: 'turn-2', materialIds: [] },
+  );
+  assert.equal(afterAbort.messages.length, 4);
 });

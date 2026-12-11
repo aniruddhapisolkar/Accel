@@ -38,8 +38,7 @@ fn check_legacy_data_hint(data_root: &std::path::Path) {
         return;
     };
     let legacy = home.join(".accel");
-    let legacy_exists =
-        legacy.join("settings.json").exists() || legacy.join("projects").exists();
+    let legacy_exists = legacy.join("settings.json").exists() || legacy.join("projects").exists();
     if !legacy_exists {
         return;
     }
@@ -93,14 +92,13 @@ fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let app_support_dir = app.path().data_dir().ok().map(|d| d.join("Accel"));
             let data_root = storage::resolve_data_root(app_support_dir.as_deref());
             check_legacy_data_hint(&data_root);
 
             let store = storage::Storage::new(&data_root)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
 
             let (addr, shutdown_tx) = tauri::async_runtime::block_on(server::start_server(store))
                 .map_err(|e| std::io::Error::other(e.to_string()))?;
@@ -132,9 +130,7 @@ pub fn run() {
                 .on_new_window(move |url, _features| {
                     if matches!(url.scheme(), "http" | "https") && !is_local_server_url(&url, port)
                     {
-                        let _ = new_win_handle
-                            .opener()
-                            .open_url(url.as_str(), None::<&str>);
+                        let _ = new_win_handle.opener().open_url(url.as_str(), None::<&str>);
                     }
                     NewWindowResponse::Deny
                 })

@@ -15,7 +15,7 @@ export const CATEGORIES = ['content', 'generated', 'history', 'cache'];
 const MAX_ARCHIVE = 100 * 1024 * 1024;
 const MAX_MATERIAL = 20 * 1024 * 1024;
 const idPattern = /^[a-zA-Z0-9_-]{1,100}$/;
-const validId = (value) =>
+export const validId = (value) =>
   typeof value === 'string' &&
   idPattern.test(value) &&
   !['__proto__', 'constructor', 'prototype'].includes(value);
@@ -52,10 +52,20 @@ function read(file, fallback) {
 export function writeJSON(file, value, mode = 0o600) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.${uid()}.tmp`;
+  let fd;
   try {
-    fs.writeFileSync(temp, JSON.stringify(value, null, 2) + '\n', { mode });
+    fd = fs.openSync(temp, 'wx', mode);
+    fs.writeFileSync(fd, JSON.stringify(value, null, 2) + '\n');
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
     fs.renameSync(temp, file);
   } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
     if (fs.existsSync(temp)) fs.unlinkSync(temp);
   }
 }
@@ -485,8 +495,10 @@ function validateSession(value, relative) {
       (m) =>
         !m ||
         !validId(m.id) ||
+        (m.clientTurnId !== undefined && !validId(m.clientTurnId)) ||
         !['user', 'assistant'].includes(m.role) ||
         typeof m.content !== 'string' ||
+        m.content.length > 500000 ||
         !validMessageSearch(m) ||
         (m.question !== undefined &&
           (m.role !== 'assistant' ||
@@ -498,7 +510,11 @@ function validateSession(value, relative) {
             m.question.options.some((v) => typeof v !== 'string'))),
     ) ||
     !Array.isArray(value.materialIds) ||
-    value.materialIds.some((i) => !validId(i))
+    value.materialIds.some((i) => !validId(i)) ||
+    (value.sentNativeMaterialIds !== undefined &&
+      (!Array.isArray(value.sentNativeMaterialIds) ||
+        value.sentNativeMaterialIds.length > 256 ||
+        value.sentNativeMaterialIds.some((i) => !validId(i))))
   )
     throw new AppError('Invalid learning session.');
 }
@@ -573,12 +589,16 @@ function validatePlanner(value) {
   if (
     !value ||
     (value.id !== undefined && !validId(value.id)) ||
+    (value.base !== undefined &&
+      (typeof value.base !== 'string' || value.base.length > 128)) ||
     !Array.isArray(value.messages) ||
     value.messages.some(
       (m) =>
         !m ||
+        (m.clientTurnId !== undefined && !validId(m.clientTurnId)) ||
         !['assistant', 'user'].includes(m.role) ||
         typeof m.content !== 'string' ||
+        m.content.length > 500000 ||
         !validMessageSearch(m),
     )
   )
@@ -691,6 +711,9 @@ export class Project {
     const material = this.material(materialId);
     fs.unlinkSync(this.file(`materials/${materialId}/${material.fileName}`));
     try {
+      fs.unlinkSync(this.file(`cache/materials/${materialId}.json`));
+    } catch {}
+    try {
       fs.rmdirSync(this.file(`materials/${materialId}`));
     } catch (error) {
       if (error.code !== 'ENOTEMPTY') throw error;
@@ -771,6 +794,20 @@ export class Project {
     );
     this.touch();
   }
+  readCache(key) {
+    try {
+      return read(this.file(`cache/${key}`), null);
+    } catch {
+      return null;
+    }
+  }
+  writeCache(key, value) {
+    try {
+      const target = this.file(`cache/${key}`);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      writeJSON(target, value);
+    } catch {}
+  }
   deleteSession(sessionId) {
     this.session(sessionId);
     fs.unlinkSync(this.file(`learning-history/sessions/${sessionId}.json`));
@@ -816,6 +853,7 @@ export class Project {
       ...(paired >= 0 ? [session.messages[paired].id] : []),
     ]);
     session.messages = session.messages.filter((m) => !removed.has(m.id));
+    if (!session.messages.length) delete session.sentNativeMaterialIds;
     this.saveSession(session);
     const graph = this.graph();
     const nodes = graph.nodes

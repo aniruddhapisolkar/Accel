@@ -1,16 +1,20 @@
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::task::{Context, Poll};
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
+use axum::http::header::HeaderName;
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::Router;
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -21,10 +25,13 @@ use tokio_util::sync::CancellationToken;
 use crate::error::{AppError, AppResult};
 use crate::models::{
     activate_connection, connect, delete_connection, discover_models, get_connections,
-    normalize_connection, selected_connection,
+    normalize_connection, selected_connection, StreamCallback, StreamEvent,
 };
 use crate::storage::{parse_outline, Project, Storage, CATEGORIES};
-use crate::tutor::{apply_proposal, run_planner, run_tutor};
+use crate::tutor::{
+    apply_proposal, run_planner_stream, run_planner_with_turn_id, run_tutor, run_tutor_stream,
+    PlannerOptions,
+};
 
 include!(concat!(env!("OUT_DIR"), "/vendor_assets.rs"));
 
@@ -34,13 +41,18 @@ const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsa
 
 const INDEX_HTML: &[u8] = include_bytes!("../../web/index.html");
 const APP_JS: &[u8] = include_bytes!("../../web/app.js");
+const STATE_JS: &[u8] = include_bytes!("../../web/state.js");
+const MARKDOWN_JS: &[u8] = include_bytes!("../../web/markdown.js");
+const API_JS: &[u8] = include_bytes!("../../web/api.js");
+const COMPONENTS_JS: &[u8] = include_bytes!("../../web/components.js");
+const DIALOGS_JS: &[u8] = include_bytes!("../../web/dialogs.js");
+const CURRICULUM_JS: &[u8] = include_bytes!("../../web/curriculum.js");
+const LESSON_JS: &[u8] = include_bytes!("../../web/lesson.js");
 const GRAPH_JS: &[u8] = include_bytes!("../../web/graph.js");
-const STYLES_CSS: &[u8] = include_bytes!("../../web/styles.css");
-const WORKSPACE_CSS: &[u8] = include_bytes!("../../web/workspace.css");
-const FONT_NORMAL: &[u8] =
-    include_bytes!("../../web/fonts/jetbrains-mono-latin-wght-normal.woff2");
-const FONT_ITALIC: &[u8] =
-    include_bytes!("../../web/fonts/jetbrains-mono-latin-wght-italic.woff2");
+const STYLES_CSS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/styles.css"));
+const WORKSPACE_CSS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/workspace.css"));
+const FONT_NORMAL: &[u8] = include_bytes!("../../web/fonts/jetbrains-mono-latin-wght-normal.woff2");
+const FONT_ITALIC: &[u8] = include_bytes!("../../web/fonts/jetbrains-mono-latin-wght-italic.woff2");
 
 #[derive(Clone)]
 pub struct AppState {
@@ -91,9 +103,7 @@ struct ExportQuery {
 
 fn host_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"(?i)^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$").unwrap()
-    })
+    RE.get_or_init(|| Regex::new(r"(?i)^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$").unwrap())
 }
 
 fn apply_security_headers(headers: &mut HeaderMap) {
@@ -120,9 +130,8 @@ fn error_response(err: AppError) -> Response {
     } else {
         err.message
     };
-    let body = serde_json::to_vec(&json!({ "error": message })).unwrap_or_else(|_| {
-        br#"{"error":"Internal error."}"#.to_vec()
-    });
+    let body = serde_json::to_vec(&json!({ "error": message }))
+        .unwrap_or_else(|_| br#"{"error":"Internal error."}"#.to_vec());
     let mut res = (
         status,
         [
@@ -190,7 +199,8 @@ fn download_response(bytes: Vec<u8>, filename: &str) -> AppResult<Response> {
         ascii_name
     };
     let utf8_name = encode_rfc5987(filename);
-    let disposition = format!("attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{utf8_name}");
+    let disposition =
+        format!("attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{utf8_name}");
     let mut res = (
         StatusCode::OK,
         [
@@ -202,7 +212,8 @@ fn download_response(bytes: Vec<u8>, filename: &str) -> AppResult<Response> {
         .into_response();
     let header_val = HeaderValue::from_str(&disposition)
         .map_err(|_| AppError::internal("Invalid download filename."))?;
-    res.headers_mut().insert(header::CONTENT_DISPOSITION, header_val);
+    res.headers_mut()
+        .insert(header::CONTENT_DISPOSITION, header_val);
     Ok(res)
 }
 
@@ -232,9 +243,7 @@ async fn security_middleware(req: Request, next: Next) -> Response {
 
     if let Some(sfs) = req.headers().get("sec-fetch-site") {
         if sfs.to_str().ok() == Some("cross-site") {
-            return error_response(AppError::forbidden(
-                "Cross-site requests are not allowed.",
-            ));
+            return error_response(AppError::forbidden("Cross-site requests are not allowed."));
         }
     }
 
@@ -256,7 +265,9 @@ async fn read_json_body(headers: &HeaderMap, body: Body, limit: usize) -> AppRes
         if let Ok(len_str) = cl.to_str() {
             if let Ok(len) = len_str.trim().parse::<usize>() {
                 if len > limit {
-                    return Err(AppError::payload_too_large("Request exceeds the size limit."));
+                    return Err(AppError::payload_too_large(
+                        "Request exceeds the size limit.",
+                    ));
                 }
             }
         }
@@ -267,7 +278,9 @@ async fn read_json_body(headers: &HeaderMap, body: Body, limit: usize) -> AppRes
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|_| AppError::bad_request("Invalid JSON request."))?;
         if buf.len().saturating_add(chunk.len()) > limit {
-            return Err(AppError::payload_too_large("Request exceeds the size limit."));
+            return Err(AppError::payload_too_large(
+                "Request exceeds the size limit.",
+            ));
         }
         buf.extend_from_slice(&chunk);
     }
@@ -329,6 +342,123 @@ where
     }
 }
 
+struct CancelOnDropStream {
+    rx: tokio::sync::mpsc::UnboundedReceiver<Result<Bytes, Infallible>>,
+    cancel: CancellationToken,
+}
+
+impl Stream for CancelOnDropStream {
+    type Item = Result<Bytes, Infallible>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        Pin::new(&mut self.rx).poll_recv(cx)
+    }
+}
+
+impl Drop for CancelOnDropStream {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+fn sse_chunk(event: &str, value: &Value) -> Bytes {
+    let data = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string());
+    Bytes::from(format!("event: {event}\ndata: {data}\n\n"))
+}
+
+fn wants_stream(headers: &HeaderMap, payload: &Value) -> bool {
+    payload.get("stream").and_then(Value::as_bool) == Some(true)
+        || headers
+            .get(header::ACCEPT)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|s| s.contains("text/event-stream"))
+}
+
+fn stream_sse_operation<F, Fut>(
+    state: &AppState,
+    project_id: &str,
+    action: F,
+) -> AppResult<Response>
+where
+    F: FnOnce(CancellationToken, StreamCallback) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = AppResult<Value>> + Send + 'static,
+{
+    let op_id = state.next_op.fetch_add(1, Ordering::Relaxed);
+    let token = CancellationToken::new();
+    {
+        let mut map = state.running.lock().unwrap_or_else(|e| e.into_inner());
+        if map.contains_key(project_id) {
+            return Err(AppError::conflict(
+                "A model is working in this project. Stop it or wait before changing project data.",
+            ));
+        }
+        map.insert(project_id.to_string(), (op_id, token.clone()));
+    }
+
+    let running = state.running.clone();
+    let pid = project_id.to_string();
+    let cancel_for_stream = token.clone();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+
+    tokio::spawn(async move {
+        let _guard = OperationGuard {
+            running,
+            project_id: pid,
+            op_id,
+            token: token.clone(),
+        };
+        let tx_events = tx.clone();
+        let cb: StreamCallback = Arc::new(move |ev: StreamEvent| {
+            let chunk = match ev {
+                StreamEvent::Status(message) => sse_chunk("status", &json!({ "message": message })),
+                StreamEvent::Delta(text) => sse_chunk("delta", &json!({ "text": text })),
+                StreamEvent::Reset => sse_chunk("reset", &json!({})),
+            };
+            let _ = tx_events.send(Ok(chunk));
+        });
+
+        let result = tokio::select! {
+            biased;
+            _ = token.cancelled() => Err(AppError::cancelled()),
+            res = action(token.clone(), cb) => res,
+        };
+
+        match result {
+            Ok(done) => {
+                let _ = tx.send(Ok(sse_chunk("done", &done)));
+            }
+            Err(err) => {
+                let status = err.status;
+                let message = if status == 500 {
+                    eprintln!("accel: {}", err.message);
+                    "Something went wrong. See the local server log.".to_string()
+                } else {
+                    err.message
+                };
+                let _ = tx.send(Ok(sse_chunk(
+                    "error",
+                    &json!({ "status": status, "error": message }),
+                )));
+            }
+        }
+    });
+
+    let body = Body::from_stream(CancelOnDropStream {
+        rx,
+        cancel: cancel_for_stream,
+    });
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/event-stream; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+            (HeaderName::from_static("x-accel-buffering"), "no"),
+        ],
+        body,
+    )
+        .into_response())
+}
+
 fn into_axum_result(res: AppResult<Response>) -> Response {
     match res {
         Ok(r) => r,
@@ -340,6 +470,13 @@ fn static_asset(path: &str) -> Option<(&'static [u8], &'static str)> {
     match path {
         "/" => Some((INDEX_HTML, "text/html; charset=utf-8")),
         "/app.js" => Some((APP_JS, "text/javascript; charset=utf-8")),
+        "/state.js" => Some((STATE_JS, "text/javascript; charset=utf-8")),
+        "/markdown.js" => Some((MARKDOWN_JS, "text/javascript; charset=utf-8")),
+        "/api.js" => Some((API_JS, "text/javascript; charset=utf-8")),
+        "/components.js" => Some((COMPONENTS_JS, "text/javascript; charset=utf-8")),
+        "/dialogs.js" => Some((DIALOGS_JS, "text/javascript; charset=utf-8")),
+        "/curriculum.js" => Some((CURRICULUM_JS, "text/javascript; charset=utf-8")),
+        "/lesson.js" => Some((LESSON_JS, "text/javascript; charset=utf-8")),
         "/graph.js" => Some((GRAPH_JS, "text/javascript; charset=utf-8")),
         "/styles.css" => Some((STYLES_CSS, "text/css; charset=utf-8")),
         "/workspace.css" => Some((WORKSPACE_CSS, "text/css; charset=utf-8")),
@@ -446,11 +583,7 @@ async fn list_projects(State(state): State<AppState>) -> Response {
     into_axum_result((|| ok_json(&json!({ "projects": state.storage.list()? })))())
 }
 
-async fn create_project(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Body,
-) -> Response {
+async fn create_project(State(state): State<AppState>, headers: HeaderMap, body: Body) -> Response {
     into_axum_result(
         async {
             let value = read_json_body(&headers, body, MAX_BODY).await?;
@@ -462,11 +595,7 @@ async fn create_project(
     )
 }
 
-async fn import_project(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Body,
-) -> Response {
+async fn import_project(State(state): State<AppState>, headers: HeaderMap, body: Body) -> Response {
     into_axum_result(
         async {
             let value = read_json_body(&headers, body, MAX_IMPORT).await?;
@@ -600,10 +729,50 @@ async fn post_planner(
                 .get("webSearch")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            let client_turn_id = match payload.get("clientTurnId") {
+                None => None,
+                Some(v) => {
+                    let s = v
+                        .as_str()
+                        .filter(|s| crate::storage::valid_id(s))
+                        .ok_or_else(|| AppError::bad_request("Invalid identifier."))?;
+                    Some(s.to_string())
+                }
+            };
             let client = state.client.clone();
             let p_id = p.id().to_string();
+            if wants_stream(&headers, &payload) {
+                let msg = message.map(str::to_string);
+                return stream_sse_operation(&state, &p_id, move |cancel, cb| async move {
+                    let planner = run_planner_stream(
+                        &client,
+                        &p,
+                        &conn,
+                        msg.as_deref(),
+                        PlannerOptions {
+                            web_search,
+                            client_turn_id: client_turn_id.as_deref(),
+                            search_urls: None,
+                            on_event: Some(&cb),
+                        },
+                        &cancel,
+                    )
+                    .await?;
+                    let snapshot = p.snapshot()?;
+                    Ok(json!({ "planner": planner, "project": snapshot }))
+                });
+            }
             let result = run_operation(&state, &p_id, |cancel| async move {
-                run_planner(&client, &p, &conn, message, web_search, &cancel).await
+                run_planner_with_turn_id(
+                    &client,
+                    &p,
+                    &conn,
+                    message,
+                    web_search,
+                    client_turn_id.as_deref(),
+                    &cancel,
+                )
+                .await
             })
             .await?;
             ok_json(&result)
@@ -863,6 +1032,15 @@ async fn run_session_turn(
             let conn = selected_connection(&state.storage)?;
             let client = state.client.clone();
             let p_id = p.id().to_string();
+            if wants_stream(&headers, &payload) {
+                return stream_sse_operation(&state, &p_id, move |cancel, cb| async move {
+                    let session =
+                        run_tutor_stream(&client, &p, &conn, &item, &payload, Some(&cb), &cancel)
+                            .await?;
+                    let snapshot = p.snapshot()?;
+                    Ok(json!({ "session": session, "project": snapshot }))
+                });
+            }
             let session = run_operation(&state, &p_id, |cancel| async move {
                 run_tutor(&client, &p, &conn, &item, &payload, &cancel).await
             })
@@ -1229,6 +1407,13 @@ mod tests {
         for asset in [
             "/",
             "/app.js",
+            "/state.js",
+            "/markdown.js",
+            "/api.js",
+            "/components.js",
+            "/dialogs.js",
+            "/curriculum.js",
+            "/lesson.js",
             "/graph.js",
             "/styles.css",
             "/workspace.css",
@@ -1340,7 +1525,8 @@ mod tests {
         assert_eq!(conn["hasKey"], true);
         assert!(conn.get("apiKey").is_none());
 
-        let public_settings = call(reqwest::Method::GET, "/api/connections".into(), None, 200).await;
+        let public_settings =
+            call(reqwest::Method::GET, "/api/connections".into(), None, 200).await;
         assert!(!public_settings.to_string().contains("test-secret"));
 
         // 2. Projects & isolation
@@ -1380,7 +1566,10 @@ mod tests {
             200,
         )
         .await;
-        assert_eq!(planner["proposal"][0]["lessons"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            planner["proposal"][0]["lessons"].as_array().unwrap().len(),
+            2
+        );
         assert_eq!(
             call(reqwest::Method::GET, p_url.clone(), None, 200).await["curriculum"]
                 .as_array()
@@ -1552,13 +1741,7 @@ mod tests {
         )
         .await;
 
-        call(
-            reqwest::Method::POST,
-            format!("{p_url}/cancel"),
-            None,
-            200,
-        )
-        .await;
+        call(reqwest::Method::POST, format!("{p_url}/cancel"), None, 200).await;
 
         let cancelled_res = pending.await.unwrap();
         assert_eq!(cancelled_res.status().as_u16(), 499);
@@ -1576,6 +1759,52 @@ mod tests {
         assert_eq!(cleared["graph"]["nodes"].as_array().unwrap().len(), 0);
         assert_eq!(cleared["generated"].as_array().unwrap().len(), 1);
         assert_eq!(cleared["curriculum"].as_array().unwrap().len(), 1);
+
+        // 9. SSE streaming turn & clientTurnId idempotency
+        let s2 = call(
+            reqwest::Method::POST,
+            format!("{p_url}/sessions"),
+            Some(json!({ "lessonId": lesson_id, "mode": "learn" })),
+            201,
+        )
+        .await;
+        let s2_id = s2["id"].as_str().unwrap();
+        let sse_res = http
+            .post(format!("{base}{p_url}/sessions/{s2_id}/turn"))
+            .header("accept", "text/event-stream")
+            .json(&json!({
+                "message": "Stream test",
+                "materialIds": [],
+                "clientTurnId": "rust-turn-1"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sse_res.status(), 200);
+        assert!(sse_res
+            .headers()
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("text/event-stream"));
+        let sse_text = sse_res.text().await.unwrap();
+        assert!(sse_text.contains("event: done"));
+
+        let calls_before = mock.seen.lock().unwrap().len();
+        let idemp = call(
+            reqwest::Method::POST,
+            format!("{p_url}/sessions/{s2_id}/turn"),
+            Some(json!({
+                "message": "Stream test",
+                "materialIds": [],
+                "clientTurnId": "rust-turn-1"
+            })),
+            200,
+        )
+        .await;
+        assert_eq!(mock.seen.lock().unwrap().len(), calls_before);
+        assert_eq!(idemp["messages"].as_array().unwrap().len(), 2);
 
         let _ = server_shutdown.send(());
         let _ = mock_shutdown.send(());

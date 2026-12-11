@@ -19,7 +19,7 @@ const MAX_RESPONSE: usize = 512 * 1024;
 const MAX_SOURCES: usize = 5;
 const EXA_TIMEOUT_MS: u64 = 18_000;
 const PURILI_TIMEOUT_MS: u64 = 12_000;
-const USER_AGENT_VALUE: &str = "accel/0.1.0";
+const USER_AGENT_VALUE: &str = "accel/0.2.0";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -206,8 +206,8 @@ async fn read_json(
                 if data.is_empty() {
                     continue;
                 }
-                let message: Value = serde_json::from_str(&data)
-                    .map_err(|_| SearchFailure::Other)?;
+                let message: Value =
+                    serde_json::from_str(&data).map_err(|_| SearchFailure::Other)?;
                 if let Some(id) = expected_id {
                     if message.get("id").and_then(|v| v.as_u64()) == Some(id) {
                         return Ok(message);
@@ -268,10 +268,7 @@ async fn exa_rpc(
             .insert("id".to_string(), json!(id_val));
     }
 
-    let req = client
-        .post(exa_url)
-        .headers(headers.clone())
-        .json(&body);
+    let req = client.post(exa_url).headers(headers.clone()).json(&body);
 
     let res = tokio::select! {
         biased;
@@ -326,7 +323,7 @@ async fn exa_search(
         json!({
             "protocolVersion": "2025-11-25",
             "capabilities": {},
-            "clientInfo": { "name": "accel", "version": "0.1.0" },
+            "clientInfo": { "name": "accel", "version": "0.2.0" },
         }),
         Some(1),
         cancel,
@@ -337,10 +334,7 @@ async fn exa_search(
         .get("protocolVersion")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    if !matches!(
-        protocol_version,
-        "2025-03-26" | "2025-06-18" | "2025-11-25"
-    ) {
+    if !matches!(protocol_version, "2025-03-26" | "2025-06-18" | "2025-11-25") {
         return Err(SearchFailure::Other);
     }
     let version_header =
@@ -431,8 +425,7 @@ async fn purili_get(
     } else {
         format!("{purili_url}/")
     };
-    let mut url = Url::parse(&format!("{base}{endpoint}"))
-        .map_err(|_| SearchFailure::Other)?;
+    let mut url = Url::parse(&format!("{base}{endpoint}")).map_err(|_| SearchFailure::Other)?;
     {
         let mut qp = url.query_pairs_mut();
         for (k, v) in params {
@@ -698,7 +691,7 @@ mod tests {
                 };
                 let handler = handler.clone();
                 tokio::spawn(async move {
-                    while let Some(req) = read_http_request(&mut socket).await {
+                    if let Some(req) = read_http_request(&mut socket).await {
                         match handler(req) {
                             MockReply::Json(status, extra_headers, val) => {
                                 let body = serde_json::to_vec(&val).unwrap();
@@ -712,7 +705,6 @@ mod tests {
                                 resp.push_str("\r\n");
                                 let _ = socket.write_all(resp.as_bytes()).await;
                                 let _ = socket.write_all(&body).await;
-                                break;
                             }
                             MockReply::Raw(status, extra_headers, body) => {
                                 let mut resp = format!(
@@ -725,23 +717,22 @@ mod tests {
                                 resp.push_str("\r\n");
                                 let _ = socket.write_all(resp.as_bytes()).await;
                                 let _ = socket.write_all(&body).await;
-                                break;
                             }
                             MockReply::SseOpen(chunks) => {
                                 let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
                                 if socket.write_all(resp.as_bytes()).await.is_err() {
-                                    break;
+                                    return;
                                 }
                                 for chunk in chunks {
                                     let head = format!("{:X}\r\n", chunk.len());
                                     if socket.write_all(head.as_bytes()).await.is_err() {
-                                        break;
+                                        return;
                                     }
                                     if socket.write_all(&chunk).await.is_err() {
-                                        break;
+                                        return;
                                     }
                                     if socket.write_all(b"\r\n").await.is_err() {
-                                        break;
+                                        return;
                                     }
                                     let _ = socket.flush().await;
                                 }
@@ -752,7 +743,6 @@ mod tests {
                                         break;
                                     }
                                 }
-                                break;
                             }
                         }
                     }
@@ -914,7 +904,11 @@ mod tests {
                 .find(|(k, _)| k == "url")
                 .map(|(_, v)| v.into_owned());
             assert_eq!(u.as_deref(), Some("https://example.edu/book"));
-            MockReply::Json(200, vec![], json!({ "content": "Indexed textbook passage" }))
+            MockReply::Json(
+                200,
+                vec![],
+                json!({ "content": "Indexed textbook passage" }),
+            )
         })
         .await;
 
@@ -1021,7 +1015,11 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(err.status, 499);
-        assert_eq!(calls.load(Ordering::SeqCst), 1, "no fallback after cancellation");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "no fallback after cancellation"
+        );
     }
 
     #[tokio::test]

@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Accel",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "com.aniruddhapisolkar.accel",
   "build": {
     "beforeDevCommand": "node scripts/prepare-tauri-assets.mjs",
     "beforeBuildCommand": "node scripts/prepare-tauri-assets.mjs",
-    "frontendDist": "../web"
+    "frontendDist": "vendor/dist"
   },
   "app": {
     "withGlobalTauri": false,

@@ -28,6 +28,13 @@ const MAX_BODY = 32 * 1024 * 1024,
 const assets = new Map([
   ['/', ['web/index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['web/app.js', 'text/javascript; charset=utf-8']],
+  ['/state.js', ['web/state.js', 'text/javascript; charset=utf-8']],
+  ['/markdown.js', ['web/markdown.js', 'text/javascript; charset=utf-8']],
+  ['/api.js', ['web/api.js', 'text/javascript; charset=utf-8']],
+  ['/components.js', ['web/components.js', 'text/javascript; charset=utf-8']],
+  ['/dialogs.js', ['web/dialogs.js', 'text/javascript; charset=utf-8']],
+  ['/curriculum.js', ['web/curriculum.js', 'text/javascript; charset=utf-8']],
+  ['/lesson.js', ['web/lesson.js', 'text/javascript; charset=utf-8']],
   ['/graph.js', ['web/graph.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['web/styles.css', 'text/css; charset=utf-8']],
   ['/workspace.css', ['web/workspace.css', 'text/css; charset=utf-8']],
@@ -125,15 +132,15 @@ function security(req, res) {
   if (req.headers['sec-fetch-site'] === 'cross-site')
     throw new AppError('Cross-site requests are not allowed.', 403);
 }
-function download(res, data, filename) {
+function download(res, data, filename, headOnly = false) {
   res.writeHead(200, {
     'content-type': 'application/octet-stream',
     'content-disposition': `attachment; filename="${filename.replace(/[^a-zA-Z0-9._-]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
     'cache-control': 'no-store',
   });
-  res.end(data);
+  res.end(headOnly ? undefined : data);
 }
-function streamAsset(url, res) {
+function streamAsset(url, res, headOnly = false) {
   let item = assets.get(url);
   if (!item && /^\/vendor\/fonts\/[a-zA-Z0-9_.-]+\.(?:woff2?|ttf)$/.test(url))
     item = [
@@ -155,7 +162,43 @@ function streamAsset(url, res) {
     'content-type': item[1],
     'cache-control': 'no-store',
   });
+  if (headOnly) {
+    res.end();
+    return;
+  }
   fs.createReadStream(file).pipe(res);
+}
+
+async function streamSSE(res, project, action) {
+  res.writeHead(200, {
+    'content-type': 'text/event-stream; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-accel-buffering': 'no',
+  });
+  const sendEvent = (event, data) => {
+    if (res.destroyed || res.writableEnded) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+  try {
+    const result = await action({
+      onStatus: (message) => sendEvent('status', { message }),
+      onDelta: (text) => sendEvent('delta', { text }),
+      onReset: () => sendEvent('reset', {}),
+    });
+    sendEvent('done', { ...result, project: project.snapshot() });
+  } catch (error) {
+    const status = error instanceof AppError ? error.status : 500;
+    if (status === 500) console.error('accel:', error.message);
+    sendEvent('error', {
+      status,
+      error:
+        status === 500 && !(error instanceof AppError)
+          ? 'Something went wrong. See the local server log.'
+          : error.message,
+    });
+  } finally {
+    if (!res.destroyed && !res.writableEnded) res.end();
+  }
 }
 
 export function createApp({ storage = new Storage() } = {}) {
@@ -188,8 +231,9 @@ export function createApp({ storage = new Storage() } = {}) {
       const url = new URL(req.url, 'http://localhost');
       const method = req.method;
       if (!url.pathname.startsWith('/api/')) {
-        if (method !== 'GET') throw new AppError('Not found.', 404);
-        return streamAsset(url.pathname, res);
+        if (method !== 'GET' && method !== 'HEAD')
+          throw new AppError('Not found.', 404);
+        return streamAsset(url.pathname, res, method === 'HEAD');
       }
       let parts;
       try {
@@ -238,7 +282,9 @@ export function createApp({ storage = new Storage() } = {}) {
       // Read the request before claiming the project mutation boundary. No
       // awaited request parsing can race a live tutor or a project deletion.
       const payload =
-        method !== 'GET' && req.headers['content-type'] ? await body(req) : {};
+        method !== 'GET' && method !== 'HEAD' && req.headers['content-type']
+          ? await body(req)
+          : {};
       const p = storage.project(projectId);
       if (section === 'cancel' && method === 'POST') {
         running.get(p.id)?.abort();
@@ -262,11 +308,26 @@ export function createApp({ storage = new Storage() } = {}) {
         return json(res, { curriculum: parseOutline(payload.text) });
       if (section === 'planner' && !item && method === 'POST') {
         const c = selectedConnection(storage);
+        const wantsStream =
+          payload.stream === true ||
+          String(req.headers.accept || '').includes('text/event-stream');
+        if (wantsStream) {
+          return await operation(p, res, (signal) =>
+            streamSSE(res, p, async (callbacks) => ({
+              planner: await runPlanner(p, c, payload.message, signal, {
+                webSearch: payload.webSearch,
+                clientTurnId: payload.clientTurnId,
+                ...callbacks,
+              }),
+            })),
+          );
+        }
         return json(
           res,
           await operation(p, res, (signal) =>
             runPlanner(p, c, payload.message, signal, {
               webSearch: payload.webSearch,
+              clientTurnId: payload.clientTurnId,
             }),
           ),
         );
@@ -332,6 +393,16 @@ export function createApp({ storage = new Storage() } = {}) {
         method === 'POST'
       ) {
         const c = selectedConnection(storage);
+        const wantsStream =
+          payload.stream === true ||
+          String(req.headers.accept || '').includes('text/event-stream');
+        if (wantsStream) {
+          return await operation(p, res, (signal) =>
+            streamSSE(res, p, async (callbacks) => ({
+              session: await runTutor(p, c, item, payload, signal, callbacks),
+            })),
+          );
+        }
         return json(
           res,
           await operation(p, res, (signal) =>
@@ -355,7 +426,7 @@ export function createApp({ storage = new Storage() } = {}) {
         p.clear(payload.categories);
         return json(res, p.snapshot());
       }
-      if (section === 'export' && method === 'GET') {
+      if (section === 'export' && (method === 'GET' || method === 'HEAD')) {
         const categories = url.searchParams.has('include')
           ? url.searchParams.get('include').split(',').filter(Boolean)
           : CATEGORIES;
@@ -363,6 +434,7 @@ export function createApp({ storage = new Storage() } = {}) {
           res,
           JSON.stringify(p.export(categories)),
           `${p.meta().name}.learn`,
+          method === 'HEAD',
         );
       }
       throw new AppError('Not found.', 404);

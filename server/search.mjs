@@ -103,7 +103,7 @@ async function exaSearch(query, signal) {
   const headers = {
     'content-type': 'application/json',
     accept: 'application/json, text/event-stream',
-    'user-agent': 'accel/0.1.0',
+    'user-agent': 'accel/0.2.0',
   };
   const rpc = async (method, params, id) => {
     const res = await fetch(EXA, {
@@ -140,7 +140,7 @@ async function exaSearch(query, signal) {
     {
       protocolVersion: '2025-11-25',
       capabilities: {},
-      clientInfo: { name: 'accel', version: '0.1.0' },
+      clientInfo: { name: 'accel', version: '0.2.0' },
     },
     1,
   );
@@ -181,7 +181,7 @@ async function puriliSearch(query, signal) {
       {
         headers: {
           accept: 'application/json',
-          'user-agent': 'accel/0.1.0',
+          'user-agent': 'accel/0.2.0',
         },
         redirect: 'error',
         signal,

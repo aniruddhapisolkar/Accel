@@ -129,6 +129,8 @@ pub struct Question {
 #[serde(rename_all = "camelCase")]
 pub struct SessionMessage {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_turn_id: Option<String>,
     pub role: String,
     pub content: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -150,6 +152,8 @@ pub struct Session {
     pub updated_at: String,
     pub messages: Vec<SessionMessage>,
     pub material_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_native_material_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -195,6 +199,8 @@ pub struct Graph {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PlannerMessage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_turn_id: Option<String>,
     pub role: String,
     pub content: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -203,7 +209,7 @@ pub struct PlannerMessage {
     pub created_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PlannerState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -212,17 +218,6 @@ pub struct PlannerState {
     pub proposal: Option<Vec<Module>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
-}
-
-impl Default for PlannerState {
-    fn default() -> Self {
-        Self {
-            id: None,
-            messages: Vec::new(),
-            proposal: None,
-            base: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -443,10 +438,7 @@ fn write_bytes_private(file: &Path, bytes: &[u8]) -> AppResult<()> {
     }
 
     write_res.map_err(|e| {
-        let name = file
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("file");
+        let name = file.file_name().and_then(|s| s.to_str()).unwrap_or("file");
         AppError::internal(format!("Could not write {name}: {e}"))
     })
 }
@@ -461,18 +453,12 @@ fn write_json<T: Serialize>(file: &Path, value: &T) -> AppResult<()> {
 fn read_json_opt<T: DeserializeOwned>(file: &Path) -> AppResult<Option<T>> {
     match fs::read_to_string(file) {
         Ok(content) => serde_json::from_str(&content).map(Some).map_err(|_| {
-            let name = file
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("file");
+            let name = file.file_name().and_then(|s| s.to_str()).unwrap_or("file");
             AppError::internal(format!("Could not read {name}."))
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => {
-            let name = file
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("file");
+            let name = file.file_name().and_then(|s| s.to_str()).unwrap_or("file");
             Err(AppError::internal(format!("Could not read {name}.")))
         }
     }
@@ -486,11 +472,7 @@ fn files_in_dir(dir: &Path) -> AppResult<Vec<String>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => {
-            return Err(AppError::internal(format!(
-                "Could not list directory: {e}"
-            )))
-        }
+        Err(e) => return Err(AppError::internal(format!("Could not list directory: {e}"))),
     };
     let mut names = Vec::new();
     for entry in entries {
@@ -552,9 +534,7 @@ fn slug(name: &str) -> String {
 
 fn windows_device_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"(?i)^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)").unwrap()
-    })
+    RE.get_or_init(|| Regex::new(r"(?i)^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)").unwrap())
 }
 
 fn source_filename(name: &str) -> String {
@@ -578,7 +558,11 @@ fn source_filename(name: &str) -> String {
     {
         format!(
             "file_{}",
-            if stripped.is_empty() { "source" } else { stripped }
+            if stripped.is_empty() {
+                "source"
+            } else {
+                stripped
+            }
         )
     } else {
         stripped.to_string()
@@ -708,8 +692,8 @@ pub fn parse_outline(raw: Option<&str>) -> AppResult<Vec<Module>> {
         Regex::new(r"(?i)^(?:module|unit|chapter|part|section)\s+[\w.-]+\s*[:.\-–—]?\s*(.*)$")
             .unwrap()
     });
-    let bullet_re = BULLET_RE
-        .get_or_init(|| Regex::new(r"^(?:[-*+•]\s+|\d+(?:\.\d+)*[.)]\s+)(.+)$").unwrap());
+    let bullet_re =
+        BULLET_RE.get_or_init(|| Regex::new(r"^(?:[-*+•]\s+|\d+(?:\.\d+)*[.)]\s+)(.+)$").unwrap());
 
     let source = required_text(raw, "Outline", 100000)?;
     let rows: Vec<&str> = source
@@ -790,14 +774,15 @@ fn archive_category(relative: &str) -> Option<&'static str> {
     if relative == "curriculum.json" || relative == "materials/index.json" {
         return Some("content");
     }
-    let mat_re = MAT_RE
-        .get_or_init(|| Regex::new(r"^materials/([a-zA-Z0-9_-]{1,100})/([^/]+)$").unwrap());
+    let mat_re =
+        MAT_RE.get_or_init(|| Regex::new(r"^materials/([a-zA-Z0-9_-]{1,100})/([^/]+)$").unwrap());
     if let Some(cap) = mat_re.captures(relative) {
         if valid_id(&cap[1]) && source_filename(&cap[2]).as_str() == &cap[2] {
             return Some("content");
         }
     }
-    let gen_re = GEN_RE.get_or_init(|| Regex::new(r"^generated/([a-zA-Z0-9_-]{1,100})\.json$").unwrap());
+    let gen_re =
+        GEN_RE.get_or_init(|| Regex::new(r"^generated/([a-zA-Z0-9_-]{1,100})\.json$").unwrap());
     if let Some(cap) = gen_re.captures(relative) {
         if valid_id(&cap[1]) {
             return Some("generated");
@@ -819,8 +804,8 @@ fn archive_category(relative: &str) -> Option<&'static str> {
             return Some("history");
         }
     }
-    let cache_re =
-        CACHE_RE.get_or_init(|| Regex::new(r"^cache/(?:[a-zA-Z0-9_.-]+/)*[a-zA-Z0-9_.-]+$").unwrap());
+    let cache_re = CACHE_RE
+        .get_or_init(|| Regex::new(r"^cache/(?:[a-zA-Z0-9_.-]+/)*[a-zA-Z0-9_.-]+$").unwrap());
     if cache_re.is_match(relative) {
         return Some("cache");
     }
@@ -1060,8 +1045,13 @@ fn validate_session(value: &Value, relative: &str) -> AppResult<()> {
             return Err(AppError::bad_request("Invalid learning session."));
         };
         if !m.get("id").and_then(Value::as_str).is_some_and(valid_id)
+            || m.get("clientTurnId")
+                .is_some_and(|v| !v.as_str().is_some_and(valid_id))
             || !matches!(role, "user" | "assistant")
-            || m.get("content").and_then(Value::as_str).is_none()
+            || !m
+                .get("content")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.encode_utf16().count() <= 500_000)
             || !valid_message_search(m)
         {
             return Err(AppError::bad_request("Invalid learning session."));
@@ -1095,6 +1085,14 @@ fn validate_session(value: &Value, relative: &str) -> AppResult<()> {
     {
         return Err(AppError::bad_request("Invalid learning session."));
     }
+    if let Some(sent_val) = obj.get("sentNativeMaterialIds") {
+        let Some(sent_arr) = sent_val.as_array() else {
+            return Err(AppError::bad_request("Invalid learning session."));
+        };
+        if sent_arr.len() > 256 || !sent_arr.iter().all(|v| v.as_str().is_some_and(valid_id)) {
+            return Err(AppError::bad_request("Invalid learning session."));
+        }
+    }
     Ok(())
 }
 
@@ -1107,8 +1105,12 @@ fn valid_evidence(value: Option<&Value>) -> bool {
     };
     arr.iter().all(|item| {
         item.as_object().is_some_and(|o| {
-            o.get("sessionId").and_then(Value::as_str).is_some_and(valid_id)
-                && o.get("messageId").and_then(Value::as_str).is_some_and(valid_id)
+            o.get("sessionId")
+                .and_then(Value::as_str)
+                .is_some_and(valid_id)
+                && o.get("messageId")
+                    .and_then(Value::as_str)
+                    .is_some_and(valid_id)
         })
     })
 }
@@ -1178,9 +1180,10 @@ fn validate_progress(value: &Value) -> AppResult<()> {
     let Some(obj) = value.as_object() else {
         return Err(AppError::bad_request("Invalid lesson progress."));
     };
-    if obj.iter().any(|(k, v)| {
-        !valid_id(k) || !matches!(v.as_str(), Some("started") | Some("complete"))
-    }) {
+    if obj
+        .iter()
+        .any(|(k, v)| !valid_id(k) || !matches!(v.as_str(), Some("started") | Some("complete")))
+    {
         return Err(AppError::bad_request("Invalid lesson progress."));
     }
     Ok(())
@@ -1195,6 +1198,14 @@ fn validate_planner(value: &Value) -> AppResult<()> {
             return Err(AppError::bad_request("Invalid curriculum conversation."));
         }
     }
+    if let Some(base) = obj.get("base") {
+        if !base
+            .as_str()
+            .is_some_and(|s| s.encode_utf16().count() <= 128)
+        {
+            return Err(AppError::bad_request("Invalid curriculum conversation."));
+        }
+    }
     let Some(messages) = obj.get("messages").and_then(Value::as_array) else {
         return Err(AppError::bad_request("Invalid curriculum conversation."));
     };
@@ -1202,11 +1213,16 @@ fn validate_planner(value: &Value) -> AppResult<()> {
         let Some(m) = msg.as_object() else {
             return Err(AppError::bad_request("Invalid curriculum conversation."));
         };
-        if !m
-            .get("role")
-            .and_then(Value::as_str)
-            .is_some_and(|r| matches!(r, "assistant" | "user"))
-            || m.get("content").and_then(Value::as_str).is_none()
+        if m.get("clientTurnId")
+            .is_some_and(|v| !v.as_str().is_some_and(valid_id))
+            || !m
+                .get("role")
+                .and_then(Value::as_str)
+                .is_some_and(|r| matches!(r, "assistant" | "user"))
+            || !m
+                .get("content")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.encode_utf16().count() <= 500_000)
             || !valid_message_search(m)
         {
             return Err(AppError::bad_request("Invalid curriculum conversation."));
@@ -1259,6 +1275,7 @@ fn prune_exchange_evidence(
 pub struct Storage {
     root: PathBuf,
     projects: PathBuf,
+    settings_lock: std::sync::Arc<std::sync::Mutex<()>>,
 }
 
 impl Storage {
@@ -1267,7 +1284,11 @@ impl Storage {
         let projects = root.join("projects");
         create_dir_private(&projects, true)
             .map_err(|e| AppError::internal(format!("Could not initialize storage: {e}")))?;
-        Ok(Self { root, projects })
+        Ok(Self {
+            root,
+            projects,
+            settings_lock: std::sync::Arc::new(std::sync::Mutex::new(())),
+        })
     }
 
     pub fn root(&self) -> &Path {
@@ -1279,7 +1300,20 @@ impl Storage {
     }
 
     pub fn save_settings(&self, value: &Settings) -> AppResult<()> {
+        let _guard = self.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
         write_json(&self.root.join("settings.json"), value)
+    }
+
+    pub fn update_settings<F>(&self, mutate: F) -> AppResult<Settings>
+    where
+        F: FnOnce(&mut Settings) -> AppResult<()>,
+    {
+        let _guard = self.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut settings: Settings =
+            read_json_or(&self.root.join("settings.json"), Settings::default)?;
+        mutate(&mut settings)?;
+        write_json(&self.root.join("settings.json"), &settings)?;
+        Ok(settings)
     }
 
     pub fn list(&self) -> AppResult<Vec<ProjectSummary>> {
@@ -1336,7 +1370,12 @@ impl Storage {
             },
         )?;
         write_json(&project.file("curriculum.json")?, &Vec::<Module>::new())?;
-        for subdir in ["materials", "generated", "learning-history/sessions", "cache"] {
+        for subdir in [
+            "materials",
+            "generated",
+            "learning-history/sessions",
+            "cache",
+        ] {
             fs::create_dir_all(project.file(subdir)?)
                 .map_err(|e| AppError::internal(format!("Could not create {subdir}: {e}")))?;
         }
@@ -1368,26 +1407,28 @@ impl Storage {
 
     pub fn import(&self, archive: Value) -> AppResult<Project> {
         let Some(obj) = archive.as_object() else {
-            return Err(AppError::bad_request("This is not a supported .learn file."));
+            return Err(AppError::bad_request(
+                "This is not a supported .learn file.",
+            ));
         };
         if !matches!(
             obj.get("format").and_then(Value::as_str),
             Some("accel" | "minilearn")
         ) || obj.get("version").and_then(Value::as_u64) != Some(VERSION as u64)
         {
-            return Err(AppError::bad_request("This is not a supported .learn file."));
+            return Err(AppError::bad_request(
+                "This is not a supported .learn file.",
+            ));
         }
         let Some(files) = obj.get("files").and_then(Value::as_array) else {
-            return Err(AppError::bad_request("This is not a supported .learn file."));
+            return Err(AppError::bad_request(
+                "This is not a supported .learn file.",
+            ));
         };
         if files.len() > 20000 {
             return Err(AppError::bad_request("Archive contains too many files."));
         }
-        let name = required_text(
-            obj.get("name").and_then(Value::as_str),
-            "Project name",
-            120,
-        )?;
+        let name = required_text(obj.get("name").and_then(Value::as_str), "Project name", 120)?;
 
         let mut entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         let mut total: usize = 0;
@@ -1408,9 +1449,9 @@ impl Storage {
                 ));
             }
             let bytes = safe_base64(entry.get("data").and_then(Value::as_str), MAX_ARCHIVE)?;
-            total = total.checked_add(bytes.len()).ok_or_else(|| {
-                AppError::bad_request("Project exceeds the 100 MB import limit.")
-            })?;
+            total = total
+                .checked_add(bytes.len())
+                .ok_or_else(|| AppError::bad_request("Project exceeds the 100 MB import limit."))?;
             if total > MAX_ARCHIVE {
                 return Err(AppError::bad_request(
                     "Project exceeds the 100 MB import limit.",
@@ -1667,6 +1708,9 @@ impl Project {
         ))?;
         fs::remove_file(&file_path)
             .map_err(|e| AppError::internal(format!("Could not delete material: {e}")))?;
+        if let Ok(cache_path) = self.file(&format!("cache/materials/{material_id}.json")) {
+            let _ = fs::remove_file(cache_path);
+        }
         let mat_dir = self.file(&format!("materials/{material_id}"))?;
         if let Err(e) = fs::remove_dir(&mat_dir) {
             let has_entries = fs::read_dir(&mat_dir)
@@ -1809,6 +1853,7 @@ impl Project {
             updated_at: created_at,
             messages: Vec::new(),
             material_ids: Vec::new(),
+            sent_native_material_ids: None,
         };
         self.save_session(&mut session)?;
         Ok(session)
@@ -1823,6 +1868,23 @@ impl Project {
         )?;
         self.touch()?;
         Ok(())
+    }
+
+    pub fn read_cache<T: serde::de::DeserializeOwned>(&self, key: &str) -> Option<T> {
+        let path = self.file(&format!("cache/{key}")).ok()?;
+        read_json_opt(&path).ok().flatten()
+    }
+
+    pub fn write_cache<T: Serialize>(&self, key: &str, value: &T) {
+        let Ok(path) = self.file(&format!("cache/{key}")) else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            if fs::create_dir_all(parent).is_err() {
+                return;
+            }
+        }
+        let _ = write_json(&path, value);
     }
 
     pub fn delete_session(&self, session_id: &str) -> AppResult<()> {
@@ -1859,7 +1921,7 @@ impl Project {
                 }
                 if remaining.contains(&e.from)
                     && remaining.contains(&e.to)
-                    && e.sources.as_ref().map_or(true, |s| !s.is_empty())
+                    && e.sources.as_ref().is_none_or(|s| !s.is_empty())
                 {
                     Some(e)
                 } else {
@@ -1899,6 +1961,9 @@ impl Project {
             removed.insert(session.messages[p].id.clone());
         }
         session.messages.retain(|m| !removed.contains(&m.id));
+        if session.messages.is_empty() {
+            session.sent_native_material_ids = None;
+        }
         self.save_session(&mut session)?;
 
         let graph = self.graph()?;
@@ -2115,10 +2180,7 @@ impl Project {
     }
 
     pub fn clear(&self, categories: &[String]) -> AppResult<()> {
-        if categories
-            .iter()
-            .any(|c| !CATEGORIES.contains(&c.as_str()))
-        {
+        if categories.iter().any(|c| !CATEGORIES.contains(&c.as_str())) {
             return Err(AppError::bad_request("Invalid data category."));
         }
         let unique: HashSet<&str> = categories.iter().map(String::as_str).collect();
@@ -2144,10 +2206,7 @@ impl Project {
     }
 
     pub fn export(&self, categories: &[String]) -> AppResult<LearnArchive> {
-        if categories
-            .iter()
-            .any(|c| !CATEGORIES.contains(&c.as_str()))
-        {
+        if categories.iter().any(|c| !CATEGORIES.contains(&c.as_str())) {
             return Err(AppError::bad_request("Invalid export category."));
         }
         let selected_set: HashSet<&str> = categories.iter().map(String::as_str).collect();
@@ -2259,7 +2318,9 @@ mod tests {
         assert_eq!(outline.len(), 2);
         assert_eq!(outline[0].lessons[1].title, "Basis");
 
-        let mut curriculum = p.save_curriculum(serde_json::to_value(&outline).unwrap()).unwrap();
+        let mut curriculum = p
+            .save_curriculum(serde_json::to_value(&outline).unwrap())
+            .unwrap();
         let basis_id = curriculum[0].lessons[1].id.clone();
         let moved = curriculum[0].lessons.pop().unwrap();
         curriculum[1].lessons.insert(0, moved);
@@ -2330,6 +2391,7 @@ mod tests {
         let mut session = a.new_session(Some(&lesson.id), Some("learn")).unwrap();
         session.messages.push(SessionMessage {
             id: "message-one".into(),
+            client_turn_id: None,
             role: "user".into(),
             content: "What is a span?".into(),
             question: None,
@@ -2574,6 +2636,7 @@ mod tests {
         sess.messages = vec![
             SessionMessage {
                 id: "u1".into(),
+                client_turn_id: None,
                 role: "user".into(),
                 content: "Q1".into(),
                 question: None,
@@ -2582,6 +2645,7 @@ mod tests {
             },
             SessionMessage {
                 id: "a1".into(),
+                client_turn_id: None,
                 role: "assistant".into(),
                 content: "A1".into(),
                 question: None,
@@ -2590,6 +2654,7 @@ mod tests {
             },
             SessionMessage {
                 id: "u2".into(),
+                client_turn_id: None,
                 role: "user".into(),
                 content: "Q2".into(),
                 question: None,
@@ -2598,6 +2663,7 @@ mod tests {
             },
             SessionMessage {
                 id: "a2".into(),
+                client_turn_id: None,
                 role: "assistant".into(),
                 content: "A2".into(),
                 question: None,
@@ -2672,7 +2738,10 @@ mod tests {
         assert_eq!(source_filename("nul"), "file_nul");
         assert_eq!(source_filename("console.txt"), "console.txt");
         assert_eq!(source_filename("  ...  "), "file_source");
-        assert_eq!(source_filename("a<b>c:d/e\\f|g?h*i.txt "), "a_b_c_d_e_f_g_h_i.txt");
+        assert_eq!(
+            source_filename("a<b>c:d/e\\f|g?h*i.txt "),
+            "a_b_c_d_e_f_g_h_i.txt"
+        );
 
         let long_name = "é".repeat(150);
         let truncated = source_filename(&long_name);
@@ -2728,7 +2797,10 @@ mod tests {
         assert!(!valid_id("prototype"));
         assert!(!valid_id("bad/id"));
 
-        assert_eq!(required_text(Some("  hello  "), "Title", 10).unwrap(), "hello");
+        assert_eq!(
+            required_text(Some("  hello  "), "Title", 10).unwrap(),
+            "hello"
+        );
         assert!(required_text(None, "Title", 10).is_err());
         assert!(required_text(Some("   "), "Title", 10).is_err());
         // Astral emoji takes 2 UTF-16 code units in JS.
