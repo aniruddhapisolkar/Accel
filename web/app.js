@@ -1067,6 +1067,20 @@ document.addEventListener('click', async (event) => {
           render();
         }
         break;
+      case 'ask-passage': {
+        const message = state.session?.messages.find((m) => m.id === id);
+        const citation =
+          message?.citations?.[Number(target.dataset.index)];
+        if (citation) {
+          state.draft = citation.snippet
+            ? `About this passage from ${citation.name}: "${citation.snippet}"\n`
+            : `About ${citation.name}: `;
+          saveDraft('lesson', state.draft);
+          render();
+          $('#lesson-form textarea')?.focus();
+        }
+        break;
+      }
       case 'bring-problem':
         bringProblemDialog();
         break;

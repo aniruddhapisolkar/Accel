@@ -69,10 +69,26 @@ export function webSearchSources(search) {
     .join('')}</ol></details>`;
 }
 
+export function sourceReceipts(message) {
+  const items = Array.isArray(message.citations) ? message.citations : [];
+  if (!items.length) return '';
+  return `<details class="source-receipts"><summary>${icon('file')} Sources from your files (${items.length})</summary><ol>${items
+    .map((c, i) => {
+      const where = [
+        c.page ? `p. ${c.page}` : '',
+        c.heading || '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      return `<li><div class="source-receipt-head"><strong>${e(c.name)}</strong>${where ? `<span class="muted">${e(where)}</span>` : ''}</div>${c.snippet ? `<p class="source-receipt-snippet">${e(c.snippet)}</p>` : ''}${button('Ask about this passage', 'ask-passage', { style: 'minor', i: 'chat', data: { 'data-id': message.id, 'data-index': String(i) } })}</li>`;
+    })
+    .join('')}</ol></details>`;
+}
+
 export function messageHTML(m, { save = false, showQuestion = true } = {}) {
   return m.role === 'user'
     ? `<article class="message user"><div class="user-bubble">${e(m.content)}</div></article>`
-    : `<article class="message assistant">${m.content ? `<div class="markdown">${markdown(m.content, m.webSearch?.sources || [])}</div>` : ''}${webSearchSources(m.webSearch)}${showQuestion && m.question ? `<div class="past-question"><span class="caps">${e(questionLabel(m.question.kind))}</span><div class="markdown">${markdown(m.question.prompt)}</div>${m.question.options.length ? `<ol class="past-options">${m.question.options.map((option) => `<li>${markdown(option)}</li>`).join('')}</ol>` : ''}</div>` : ''}${save ? `<div class="message-actions">${m.content ? button('Save as study note', 'save-message', { i: 'note', style: 'minor', data: { 'data-id': m.id } }) : ''}${ib('trash', 'delete-exchange', 'Delete this exchange', { 'data-id': m.id }, 'danger')}</div>` : ''}</article>`;
+    : `<article class="message assistant">${m.content ? `<div class="markdown">${markdown(m.content, m.webSearch?.sources || [])}</div>` : ''}${webSearchSources(m.webSearch)}${sourceReceipts(m)}${showQuestion && m.question ? `<div class="past-question"><span class="caps">${e(questionLabel(m.question.kind))}</span><div class="markdown">${markdown(m.question.prompt)}</div>${m.question.options.length ? `<ol class="past-options">${m.question.options.map((option) => `<li>${markdown(option)}</li>`).join('')}</ol>` : ''}</div>` : ''}${save ? `<div class="message-actions">${m.content ? button('Save as study note', 'save-message', { i: 'note', style: 'minor', data: { 'data-id': m.id } }) : ''}${ib('trash', 'delete-exchange', 'Delete this exchange', { 'data-id': m.id }, 'danger')}</div>` : ''}</article>`;
 }
 
 export async function saveCurriculum(curriculum) {

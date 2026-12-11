@@ -388,9 +388,9 @@ function tokenizeTerms(text) {
   return matches ? matches.filter((t) => !STOPWORDS.has(t)) : [];
 }
 
-export function retrieveChunks(index, query, maxChars = 14000) {
+function selectChunks(index, query, maxChars = 14000) {
   const chunks = Array.isArray(index?.chunks) ? index.chunks : [];
-  if (!chunks.length) return '';
+  if (!chunks.length || !maxChars) return [];
   const queryText = String(query || '');
   const pageHints = new Set();
   for (const m of queryText.matchAll(/\b(?:pages?|pp?\.?|pg\.?)\s*(\d{1,4})\b/gi)) {
@@ -457,10 +457,26 @@ export function retrieveChunks(index, query, maxChars = 14000) {
       .join(' ');
     const block = prefix ? `${prefix}\n${chunk.text}` : chunk.text;
     if (selected.length && used + block.length + 2 > maxChars) break;
-    selected.push({ index: chunk.index, block: block.slice(0, maxChars) });
+    selected.push({ index: chunk.index, chunk, block: block.slice(0, maxChars) });
     used += block.length + 2;
     if (used >= maxChars) break;
   }
   selected.sort((a, b) => a.index - b.index);
-  return selected.map((s) => s.block).join('\n\n');
+  return selected;
+}
+
+export function retrieveChunks(index, query, maxChars = 14000) {
+  return selectChunks(index, query, maxChars)
+    .map((s) => s.block)
+    .join('\n\n');
+}
+
+export function retrieveChunkRecords(index, query, maxChars = 14000) {
+  return selectChunks(index, query, maxChars).map(({ chunk, block }) => ({
+    index: chunk.index,
+    page: chunk.page ?? null,
+    heading: chunk.heading || null,
+    text: chunk.text,
+    block,
+  }));
 }

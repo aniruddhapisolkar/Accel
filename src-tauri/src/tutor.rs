@@ -16,12 +16,15 @@ use crate::models::{
     accepts_native_pdf, generate, generate_with_stream, Attachment, ChatMessage, GenerateOpts,
     StreamCallback, StreamEvent,
 };
-use crate::pdf::{build_document_index, retrieve_chunks, DocumentIndex, DOC_INDEX_VERSION};
+use crate::pdf::{
+    build_document_index, retrieve_chunk_records, retrieve_chunks, DocumentChunk, DocumentIndex,
+    DOC_INDEX_VERSION,
+};
 use crate::search::{search_web, search_web_with_urls, SearchOutcome};
 use crate::storage::{
-    normalize_curriculum, required_text, valid_id, Attempt, Connection, Evidence, GraphEdge,
-    GraphNode, LessonWithModule, Module, PlannerMessage, PlannerState, Project, ProjectSnapshot,
-    Question, Session, SessionMessage, WebSearchRecord, WebSearchSource,
+    normalize_curriculum, required_text, valid_id, Attempt, Citation, Connection, Evidence,
+    GraphEdge, GraphNode, LessonWithModule, MaterialRecord, Module, PlannerMessage, PlannerState,
+    Project, ProjectSnapshot, Question, Session, SessionMessage, WebSearchRecord, WebSearchSource,
 };
 
 // Preserve the original LearnHarness pedagogical doctrines. They are adapted
@@ -1300,13 +1303,37 @@ fn cached_document_index(
     index
 }
 
+fn cite_chunks(citations: &mut Vec<Citation>, record: &MaterialRecord, chunks: &[DocumentChunk]) {
+    for chunk in chunks {
+        citations.push(Citation {
+            material_id: record.id.clone(),
+            name: record.name.clone(),
+            page: chunk.page.map(|p| p as i64),
+            heading: chunk.heading.clone(),
+            snippet: chunk.text.chars().take(600).collect(),
+        });
+    }
+}
+
+fn cite_file(citations: &mut Vec<Citation>, record: &MaterialRecord) {
+    citations.push(Citation {
+        material_id: record.id.clone(),
+        name: record.name.clone(),
+        page: None,
+        heading: None,
+        snippet: String::new(),
+    });
+}
+
+type MaterialContextResult = AppResult<(Vec<String>, Vec<Attachment>, Vec<String>, Vec<Citation>)>;
+
 fn material_context(
     project: &Project,
     material_ids: &[String],
     connection: &Connection,
     query: &str,
     sent_native_ids: &[String],
-) -> AppResult<(Vec<String>, Vec<Attachment>, Vec<String>)> {
+) -> MaterialContextResult {
     let mut seen = HashSet::new();
     let mut ids = Vec::new();
     for id in material_ids {
@@ -1322,6 +1349,7 @@ fn material_context(
 
     let mut excerpts = Vec::new();
     let mut attachments = Vec::new();
+    let mut citations: Vec<Citation> = Vec::new();
     let mut sent_set: HashSet<String> = sent_native_ids.iter().cloned().collect();
     let mut text_budget: usize = 60_000;
     let mut binary_bytes: usize = 0;
@@ -1354,6 +1382,7 @@ fn material_context(
                     "Selected PDFs and images exceed the 15 MB per-request limit.",
                 ));
             }
+            cite_file(&mut citations, &f.record);
             attachments.push(Attachment {
                 mime,
                 name: f.record.name,
@@ -1364,6 +1393,8 @@ fn material_context(
                 let index = cached_document_index(project, id, &f.bytes, &mime);
                 if index.total_chars >= 30 {
                     let per_doc = text_budget.min(14_000);
+                    let records = retrieve_chunk_records(&index, query, per_doc);
+                    cite_chunks(&mut citations, &f.record, &records);
                     let retrieved = retrieve_chunks(&index, query, per_doc);
                     text_budget = text_budget.saturating_sub(retrieved.chars().count());
                     let quoted_name =
@@ -1380,6 +1411,7 @@ fn material_context(
                     "Selected PDFs and images exceed the 15 MB per-request limit.",
                 ));
             }
+            cite_file(&mut citations, &f.record);
             attachments.push(Attachment {
                 mime,
                 name: f.record.name,
@@ -1415,6 +1447,15 @@ fn material_context(
             } else {
                 retrieve_chunks(&index, query, limit)
             };
+            if index.total_chars <= limit {
+                cite_chunks(&mut citations, &f.record, &index.chunks);
+            } else {
+                cite_chunks(
+                    &mut citations,
+                    &f.record,
+                    &retrieve_chunk_records(&index, query, limit),
+                );
+            }
             text_budget = text_budget.saturating_sub(value.chars().count());
             let quoted_name =
                 serde_json::to_string(&f.record.name).unwrap_or_else(|_| "\"file\"".into());
@@ -1442,6 +1483,15 @@ fn material_context(
             } else {
                 retrieve_chunks(&index, query, limit)
             };
+            if decoded_chars <= limit {
+                cite_chunks(&mut citations, &f.record, &index.chunks);
+            } else {
+                cite_chunks(
+                    &mut citations,
+                    &f.record,
+                    &retrieve_chunk_records(&index, query, limit),
+                );
+            }
             text_budget = text_budget.saturating_sub(value.chars().count());
             let quoted_name =
                 serde_json::to_string(&f.record.name).unwrap_or_else(|_| "\"file\"".into());
@@ -1460,7 +1510,7 @@ fn material_context(
     }
 
     let next_sent: Vec<String> = ids.into_iter().filter(|id| sent_set.contains(id)).collect();
-    Ok((excerpts, attachments, next_sent))
+    Ok((excerpts, attachments, next_sent, citations))
 }
 
 fn now_iso() -> String {
@@ -2099,7 +2149,7 @@ pub(crate) async fn run_tutor_inner(
     .join(" ");
 
     let prev_sent = session.sent_native_material_ids.as_deref().unwrap_or(&[]);
-    let (excerpts, attachments, next_sent_native) = material_context(
+    let (excerpts, attachments, next_sent_native, material_citations) = material_context(
         project,
         &selected_ids,
         connection,
@@ -2249,6 +2299,26 @@ pub(crate) async fn run_tutor_inner(
     };
 
     let reply_id = Uuid::new_v4().to_string();
+    let reply_citations: Vec<Citation> = {
+        let mut seen = HashSet::new();
+        let mut deduped = Vec::new();
+        for c in material_citations {
+            let key = format!(
+                "{}:{}:{}:{}",
+                c.material_id,
+                c.page.map(|n| n.to_string()).unwrap_or_default(),
+                c.heading.clone().unwrap_or_default(),
+                c.snippet.chars().take(40).collect::<String>()
+            );
+            if seen.insert(key) {
+                deduped.push(c);
+                if deduped.len() >= 6 {
+                    break;
+                }
+            }
+        }
+        deduped
+    };
     let user_id = Uuid::new_v4().to_string();
     let learner_text = learner_message.clone();
     let timestamp = now_iso();
@@ -2260,6 +2330,7 @@ pub(crate) async fn run_tutor_inner(
         confidence: learner_confidence,
         hint: hint_flag,
         bring_problem: bring_flag,
+        citations: None,
         question: None,
         web_search: None,
         created_at: Some(timestamp.clone()),
@@ -2272,6 +2343,11 @@ pub(crate) async fn run_tutor_inner(
         confidence: None,
         hint: None,
         bring_problem: None,
+        citations: if reply_citations.is_empty() {
+            None
+        } else {
+            Some(reply_citations)
+        },
         question: if valid { question.clone() } else { None },
         web_search,
         created_at: Some(timestamp),
@@ -3278,7 +3354,7 @@ mod tests {
             true,
         )
         .unwrap();
-        let (excerpts, attachments, _) =
+        let (excerpts, attachments, _, _) =
             material_context(&p, std::slice::from_ref(&material.id), &custom, "", &[]).unwrap();
         assert!(attachments.is_empty());
         assert_eq!(excerpts.len(), 1);
@@ -3291,7 +3367,7 @@ mod tests {
             true,
         )
         .unwrap();
-        let (excerpts, attachments, _) =
+        let (excerpts, attachments, _, _) =
             material_context(&p, &[material.id], &openai, "", &[]).unwrap();
         assert!(excerpts.is_empty());
         assert_eq!(attachments.len(), 1);
@@ -3789,6 +3865,68 @@ mod tests {
         let attempts = p.attempts().unwrap();
         assert_eq!(attempts.len(), 1);
         assert_eq!(attempts[0].surface.as_deref(), Some("outside-problem"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn replies_carry_receipts_for_passages_from_your_files() {
+        let dir = temp_dir("tutor-receipts");
+        let storage = Storage::new(&dir).unwrap();
+        let p = storage.create(Some("Receipts")).unwrap();
+        let lesson = p
+            .save_curriculum(json!([{ "title": "Vectors", "lessons": [{ "title": "Span" }] }]))
+            .unwrap()[0]
+            .lessons[0]
+            .clone();
+        let material = p
+            .add_material(
+                Some("notes.md"),
+                Some("text/markdown"),
+                Some(
+                    &STANDARD
+                        .encode(b"# Vector spaces\nSpan is all linear combinations of vectors."),
+                ),
+            )
+            .unwrap();
+        let session = p.new_session(Some(&lesson.id), Some("learn")).unwrap();
+        let model_base = spawn_mock_server(|_req| {
+            (
+                200,
+                json!({
+                    "choices": [{ "message": { "content": serde_json::to_string(&json!({
+                        "reply": "Span covers every combination.",
+                        "question": null,
+                        "knowledge": [],
+                        "complete": false,
+                    })).unwrap() } }]
+                }),
+            )
+        })
+        .await;
+        let mut connection = normalize_connection(
+            &json!({ "provider": "openai", "apiKey": "test-key", "model": "test-model" }),
+            None,
+            true,
+        )
+        .unwrap();
+        connection.base_url = format!("{model_base}/v1");
+        let client = test_client();
+        let cancel = CancellationToken::new();
+        let res = run_tutor(
+            &client,
+            &p,
+            &connection,
+            &session.id,
+            &json!({ "message": "What is span?", "materialIds": [material.id] }),
+            &cancel,
+        )
+        .await
+        .unwrap();
+        let citations = res.messages[1].citations.clone().unwrap();
+        assert!(!citations.is_empty());
+        assert_eq!(citations[0].name, "notes.md");
+        assert_eq!(citations[0].material_id, material.id);
+        assert!(citations[0].snippet.contains("linear combinations"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

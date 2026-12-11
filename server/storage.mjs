@@ -507,6 +507,22 @@ function validateSession(value, relative) {
             m.confidence > 100)) ||
         (m.hint !== undefined && m.hint !== true) ||
         (m.bringProblem !== undefined && m.bringProblem !== true) ||
+        (m.citations !== undefined &&
+          (!Array.isArray(m.citations) ||
+            m.citations.length > 6 ||
+            m.citations.some(
+              (c) =>
+                !c ||
+                typeof c !== 'object' ||
+                !validId(c.materialId) ||
+                typeof c.name !== 'string' ||
+                c.name.length > 255 ||
+                !(c.page === null || (Number.isInteger(c.page) && c.page >= 1)) ||
+                !(c.heading === null ||
+                  (typeof c.heading === 'string' && c.heading.length <= 300)) ||
+                typeof c.snippet !== 'string' ||
+                c.snippet.length > 600,
+            ))) ||
         typeof m.content !== 'string' ||
         m.content.length > 500000 ||
         !validMessageSearch(m) ||

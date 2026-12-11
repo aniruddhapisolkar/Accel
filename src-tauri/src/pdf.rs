@@ -725,13 +725,17 @@ fn tokenize_terms(text: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn retrieve_chunks(index: &DocumentIndex, query: &str, max_chars: usize) -> String {
+fn select_chunk_records(
+    index: &DocumentIndex,
+    query: &str,
+    max_chars: usize,
+) -> Vec<(DocumentChunk, String)> {
     static PAGE_HINT_RE: OnceLock<Regex> = OnceLock::new();
     let page_hint_re = PAGE_HINT_RE
         .get_or_init(|| Regex::new(r"(?i)\b(?:pages?|pp?\.?|pg\.?)\s*(\d{1,4})\b").unwrap());
     let chunks = &index.chunks;
     if chunks.is_empty() || max_chars == 0 {
-        return String::new();
+        return Vec::new();
     }
 
     let page_hints: HashSet<usize> = page_hint_re
@@ -813,7 +817,7 @@ pub fn retrieve_chunks(index: &DocumentIndex, query: &str, max_chars: usize) -> 
             .then_with(|| a.chunk.index.cmp(&b.chunk.index))
     });
 
-    let mut selected: Vec<(usize, String)> = Vec::new();
+    let mut selected: Vec<(DocumentChunk, String)> = Vec::new();
     let mut used = 0usize;
     for item in scored {
         let mut labels = Vec::new();
@@ -834,17 +838,32 @@ pub fn retrieve_chunks(index: &DocumentIndex, query: &str, max_chars: usize) -> 
         }
         let clipped: String = block.chars().take(max_chars).collect();
         used += clipped.chars().count() + 2;
-        selected.push((item.chunk.index, clipped));
+        selected.push((item.chunk.clone(), clipped));
         if used >= max_chars {
             break;
         }
     }
-    selected.sort_by_key(|(idx, _)| *idx);
+    selected.sort_by_key(|(chunk, _)| chunk.index);
     selected
+}
+
+pub fn retrieve_chunks(index: &DocumentIndex, query: &str, max_chars: usize) -> String {
+    select_chunk_records(index, query, max_chars)
         .into_iter()
         .map(|(_, s)| s)
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+pub fn retrieve_chunk_records(
+    index: &DocumentIndex,
+    query: &str,
+    max_chars: usize,
+) -> Vec<DocumentChunk> {
+    select_chunk_records(index, query, max_chars)
+        .into_iter()
+        .map(|(chunk, _)| chunk)
+        .collect()
 }
 
 #[cfg(test)]

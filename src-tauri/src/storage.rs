@@ -127,6 +127,16 @@ pub struct Question {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct Citation {
+    pub material_id: String,
+    pub name: String,
+    pub page: Option<i64>,
+    pub heading: Option<String>,
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct SessionMessage {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -139,6 +149,8 @@ pub struct SessionMessage {
     pub hint: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bring_problem: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub citations: Option<Vec<Citation>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<Question>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1093,6 +1105,7 @@ fn validate_session(value: &Value, relative: &str) -> AppResult<()> {
             || m.get("hint").is_some_and(|v| v.as_bool() != Some(true))
             || m.get("bringProblem")
                 .is_some_and(|v| v.as_bool() != Some(true))
+            || m.get("citations").is_some_and(|v| !valid_citations(v))
             || !valid_message_search(m)
         {
             return Err(AppError::bad_request("Invalid learning session."));
@@ -1135,6 +1148,39 @@ fn validate_session(value: &Value, relative: &str) -> AppResult<()> {
         }
     }
     Ok(())
+}
+
+fn valid_citations(value: &Value) -> bool {
+    let Some(arr) = value.as_array() else {
+        return false;
+    };
+    arr.len() <= 6
+        && arr.iter().all(|item| {
+            let Some(c) = item.as_object() else {
+                return false;
+            };
+            let page_ok = match c.get("page") {
+                Some(Value::Null) => true,
+                Some(v) => v.as_i64().is_some_and(|n| n >= 1),
+                None => false,
+            };
+            let heading_ok = match c.get("heading") {
+                Some(Value::Null) => true,
+                Some(v) => v.as_str().is_some_and(|s| s.chars().count() <= 300),
+                None => false,
+            };
+            c.get("materialId")
+                .and_then(Value::as_str)
+                .is_some_and(valid_id)
+                && c.get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s.chars().count() <= 255)
+                && page_ok
+                && heading_ok
+                && c.get("snippet")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s.chars().count() <= 600)
+        })
 }
 
 fn valid_evidence(value: Option<&Value>) -> bool {
@@ -2558,6 +2604,7 @@ mod tests {
             confidence: None,
             hint: None,
             bring_problem: None,
+            citations: None,
             question: None,
             web_search: None,
             created_at: None,
@@ -2806,6 +2853,7 @@ mod tests {
                 confidence: None,
                 hint: None,
                 bring_problem: None,
+                citations: None,
                 question: None,
                 web_search: None,
                 created_at: None,
@@ -2818,6 +2866,7 @@ mod tests {
                 confidence: None,
                 hint: None,
                 bring_problem: None,
+                citations: None,
                 question: None,
                 web_search: None,
                 created_at: None,
@@ -2830,6 +2879,7 @@ mod tests {
                 confidence: None,
                 hint: None,
                 bring_problem: None,
+                citations: None,
                 question: None,
                 web_search: None,
                 created_at: None,
@@ -2842,6 +2892,7 @@ mod tests {
                 confidence: None,
                 hint: None,
                 bring_problem: None,
+                citations: None,
                 question: None,
                 web_search: None,
                 created_at: None,

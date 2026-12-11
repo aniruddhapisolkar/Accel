@@ -579,3 +579,51 @@ test('brought problems are mapped first and tagged in the ledger', async (t) => 
   assert.equal(project.attempts().length, 1);
   assert.equal(project.attempts()[0].surface, 'outside-problem');
 });
+
+test('replies carry receipts for passages taken from your files', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-receipts-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              reply: 'Span covers every combination.',
+              question: null,
+              knowledge: [],
+              complete: false,
+            }),
+          },
+        },
+      ],
+    }),
+  );
+  const storage = new Storage(dir);
+  const project = storage.create('Receipts');
+  const lesson = project.saveCurriculum([
+    { title: 'Vectors', lessons: [{ title: 'Span' }] },
+  ])[0].lessons[0];
+  const material = project.addMaterial({
+    name: 'notes.md',
+    mime: 'text/markdown',
+    data: Buffer.from(
+      '# Vector spaces\nSpan is all linear combinations of vectors.',
+    ).toString('base64'),
+  });
+  const session = project.newSession(lesson.id, 'learn');
+  const c = normalizeConnection({
+    provider: 'custom',
+    baseUrl: 'http://127.0.0.1:1234',
+    model: 'local',
+  });
+  const res = await runTutor(project, c, session.id, {
+    message: 'What is span?',
+    materialIds: [material.id],
+  });
+  const citations = res.messages[1].citations;
+  assert.ok(Array.isArray(citations) && citations.length >= 1);
+  assert.equal(citations[0].name, 'notes.md');
+  assert.equal(citations[0].materialId, material.id);
+  assert.match(citations[0].snippet, /linear combinations/);
+});
