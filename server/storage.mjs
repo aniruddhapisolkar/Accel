@@ -501,6 +501,10 @@ function validateSession(value, relative) {
         !validId(m.id) ||
         (m.clientTurnId !== undefined && !validId(m.clientTurnId)) ||
         !['user', 'assistant'].includes(m.role) ||
+        (m.confidence !== undefined &&
+          (!Number.isInteger(m.confidence) ||
+            m.confidence < 0 ||
+            m.confidence > 100)) ||
         typeof m.content !== 'string' ||
         m.content.length > 500000 ||
         !validMessageSearch(m) ||

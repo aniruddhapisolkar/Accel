@@ -553,7 +553,9 @@ document.addEventListener('submit', (event) => {
         message = `Answer: ${choice}\nConfidence: ${state.confidence}%${draft.trim() ? `\nMy thinking: ${draft}` : ''}`;
     } else if (q && draft.trim() && !q.options.length)
       message = `My answer: ${draft}\nConfidence: ${state.confidence}%`;
-    turn(message, draft).catch((err) => toast(errorMessage(err), true));
+    turn(message, draft, q ? { confidence: state.confidence } : {}).catch(
+      (err) => toast(errorMessage(err), true),
+    );
   }
   if (event.target.id === 'planner-form') {
     event.preventDefault();

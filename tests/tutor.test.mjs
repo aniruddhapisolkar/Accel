@@ -291,3 +291,72 @@ test('cold-use states rise only on unaided fresh answers', () => {
   );
   assert.equal(nodeMastery('other', [att()]).state, 'taught');
 });
+
+test('structured confidence is stored and feeds calibration', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-confidence-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const systems = [];
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, opts) => {
+    calls++;
+    const body = JSON.parse(opts.body);
+    systems.push(body.messages[0].content);
+    const out =
+      calls === 1
+        ? {
+            reply: 'A check.',
+            question: {
+              kind: 'check',
+              prompt: 'What is span?',
+              options: ['Combos', 'Vectors'],
+            },
+            knowledge: [],
+            complete: false,
+          }
+        : {
+            reply: 'Not quite.',
+            question: null,
+            knowledge: [],
+            assessment: {
+              verdict: 'wrong',
+              target: 'Span',
+              demand: 'recall',
+              hintRung: 0,
+              breakType: 'structural',
+            },
+            complete: false,
+          };
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify(out) } }],
+    });
+  });
+  const storage = new Storage(dir);
+  const project = storage.create('Confidence');
+  const lesson = project.saveCurriculum([
+    { title: 'Vectors', lessons: [{ title: 'Span' }] },
+  ])[0].lessons[0];
+  const session = project.newSession(lesson.id, 'practice');
+  const c = normalizeConnection({
+    provider: 'custom',
+    baseUrl: 'http://127.0.0.1:1234',
+    model: 'local',
+  });
+  await runTutor(project, c, session.id, { message: 'begin' });
+  await assert.rejects(
+    runTutor(project, c, session.id, {
+      message: 'Answer: Vectors',
+      confidence: 150,
+    }),
+    /Invalid confidence/,
+  );
+  const done = await runTutor(project, c, session.id, {
+    message: 'Answer: Vectors',
+    confidence: 90,
+  });
+  assert.equal(done.messages.at(-2).confidence, 90);
+  assert.equal(project.attempts()[0].confidence, 90);
+  assert.equal(project.attempts()[0].verdict, 'wrong');
+  await runTutor(project, c, session.id, { message: 'continue' });
+  assert.match(systems.at(-1), /"overconfident":1/);
+  assert.match(systems.at(-1), /"lastConfidence":90/);
+});

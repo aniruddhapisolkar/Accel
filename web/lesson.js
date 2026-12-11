@@ -100,7 +100,7 @@ export async function makeSession(signal) {
   return session;
 }
 
-export async function turn(message, draftText = message) {
+export async function turn(message, draftText = message, opts = {}) {
   if (state.busy) {
     toast('Still working on the last reply. Wait for it or press Stop.', true);
     return;
@@ -147,6 +147,9 @@ export async function turn(message, draftText = message) {
         materialIds: state.selectedMaterials,
         webSearch: state.webSearch,
         clientTurnId,
+        ...(Number.isInteger(opts.confidence)
+          ? { confidence: opts.confidence }
+          : {}),
       },
       signal: controller.signal,
       onStatus: (status) => {

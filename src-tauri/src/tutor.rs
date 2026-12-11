@@ -29,7 +29,7 @@ use crate::storage::{
 const METHOD: &str = include_str!("../../src/agent/prompts/teacher/05-method.md");
 const PRACTICE_DOCTRINE: &str = include_str!("../../src/agent/prompts/practice/10-doctrine.md");
 
-const ADAPTIVE_GUIDANCE: &str = "Adapt scaffolding, hint specificity, and problem difficulty directly from the learner’s demonstrated reasoning, errors, and recentSignals rather than self-reported confidence alone. Before building advanced ideas, check PROJECT CONTEXT.knowledge and verify or refresh missing or older (daysSince >= 14) prerequisites when relevant.";
+const ADAPTIVE_GUIDANCE: &str = "Adapt scaffolding, hint specificity, and problem difficulty directly from the learner’s demonstrated reasoning, errors, and recentSignals rather than self-reported confidence alone. Before building advanced ideas, check PROJECT CONTEXT.knowledge and verify or refresh missing or older (daysSince >= 14) prerequisites when relevant. Use recentSignals.calibration counts of recent judged answers by confidence: sure-but-wrong usually means a wrong belief to probe at its premises, and right-but-unsure usually means fragile knowledge to recheck cold in a fresh situation. Never soften a verdict because confidence was high.";
 
 const OUTPUT_CONTRACT: &str = r#"Respond with a single JSON object, without a code fence, matching this shape: {"reply":"learner-facing Markdown", "question":{"kind":"prediction|check|practice","prompt":"one learner-facing question in Markdown","options":["choice 1","choice 2","choice 3"]}, "knowledge":[{"title":"concise concept or proposition name", "statement":"precise claim the learner has demonstrated", "premises":["exact existing node IDs or titles of new knowledge entries"]}], "assessment":{"verdict":"correct|partial|wrong|unknown","target":"exact existing node ID or title of a knowledge entry added in this same reply, or empty","demand":"recall|discrimination|composition","hintRung":0,"breakType":"none|cue|discrimination|execution|careless|structural"}, "complete":false}. The learner sees reply and the question in a separate answer card. Use question for the next prediction, comprehension check, or practice problem; omit it (or set null) when no question is needed. For open-ended questions and problems, use an empty options array. For multiple-choice checks, write two to five plausible options when useful, without an answer key; the app adds an explicit I don't know option. Do not repeat the question in reply. The learner may submit their choice, confidence, and reasoning, or ask for clarification. Use the reasoning as evidence, not confidence alone. The knowledge map stores propositions and reasoning links, not ability ratings. Only add a knowledge claim when the learner's actual answer demonstrates it; never add merely because you explained it, because the curriculum lists it, or because you asked a question. Use an empty knowledge array until evidence exists. Premises must be logical dependencies of the claim, not just nearby topics. Use exact node IDs when available. Set complete=true only when the lesson's objectives have been demonstrated, or the learner explicitly confirms completion. Do not output answer keys in hidden metadata. When the learner has just answered your previous question, also fill assessment by judging their actual answer (never confidence alone): verdict is how their answer did, target is the concept that answer was about, demand is the kind of demand your previous question made, hintRung is the deepest hint this answer needed (0 for none), and breakType says where a wrong or partial answer first broke (none when correct). When they have not just answered a question, use verdict unknown, empty target, demand recall, hintRung 0, breakType none. JSON-escape backslashes in LaTeX, and put Markdown line breaks in JSON strings."#;
 
@@ -1125,7 +1125,11 @@ fn learned_context(
     Value::Array(items)
 }
 
-fn prior_continuity(project: &Project, session: &Session) -> (Option<Value>, Option<Value>) {
+fn prior_continuity(
+    project: &Project,
+    session: &Session,
+    learner_confidence: Option<i64>,
+) -> (Option<Value>, Option<Value>) {
     static UNKNOWN_RE: OnceLock<Regex> = OnceLock::new();
     static CONF_RE: OnceLock<Regex> = OnceLock::new();
     let unknown_re = UNKNOWN_RE.get_or_init(|| Regex::new(r"(?i)Answer:\s*I don't know").unwrap());
@@ -1181,12 +1185,15 @@ fn prior_continuity(project: &Project, session: &Session) -> (Option<Value>, Opt
                 uncertain += 1;
             }
             if s.id == session.id {
-                if let Some(cap) = conf_re.captures(&m.content) {
-                    if let Ok(val) = cap[1].parse::<u32>() {
-                        last_confidence = Some(val);
-                        if val < 50 {
-                            uncertain += 1;
-                        }
+                let parsed_conf = m.confidence.or_else(|| {
+                    conf_re
+                        .captures(&m.content)
+                        .and_then(|cap| cap[1].parse::<i64>().ok())
+                });
+                if let Some(val) = parsed_conf {
+                    last_confidence = Some(val as u32);
+                    if val < 50 {
+                        uncertain += 1;
                     }
                 }
             }
@@ -1198,13 +1205,43 @@ fn prior_continuity(project: &Project, session: &Session) -> (Option<Value>, Opt
     } else {
         Some(Value::Array(prior_list))
     };
-    let signals = if uncertain > 0 || last_confidence.is_some() {
+    if let Some(conf) = learner_confidence {
+        last_confidence = Some(conf as u32);
+    }
+    let recent_attempts = project.attempts().unwrap_or_default();
+    let judged: Vec<&Attempt> = recent_attempts
+        .iter()
+        .rev()
+        .take(50)
+        .filter(|a| {
+            a.confidence.is_some() && matches!(a.verdict.as_str(), "correct" | "wrong" | "partial")
+        })
+        .collect();
+    let calibration = if judged.is_empty() {
+        None
+    } else {
+        Some(json!({
+            "judged": judged.len(),
+            "overconfident": judged
+                .iter()
+                .filter(|a| a.confidence.is_some_and(|c| c >= 80) && a.verdict != "correct")
+                .count(),
+            "underconfident": judged
+                .iter()
+                .filter(|a| a.confidence.is_some_and(|c| c <= 40) && a.verdict == "correct")
+                .count(),
+        }))
+    };
+    let signals = if uncertain > 0 || last_confidence.is_some() || calibration.is_some() {
         let mut obj = serde_json::Map::new();
         if uncertain > 0 {
             obj.insert("uncertainResponses".to_string(), json!(uncertain));
         }
         if let Some(conf) = last_confidence {
             obj.insert("lastConfidence".to_string(), json!(conf));
+        }
+        if let Some(cal) = calibration {
+            obj.insert("calibration".to_string(), cal);
         }
         Some(Value::Object(obj))
     } else {
@@ -1653,6 +1690,7 @@ fn confidence_from_text(text: &str) -> Option<i64> {
         .map(|n| n.min(100))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn record_attempt(
     project: &Project,
     session: &Session,
@@ -1661,6 +1699,7 @@ fn record_attempt(
     parsed: Option<&Value>,
     previous_question: &Question,
     learner_message: &str,
+    structured_confidence: Option<i64>,
 ) -> AppResult<()> {
     let Some(parsed) = parsed else {
         return Ok(());
@@ -1793,7 +1832,7 @@ fn record_attempt(
             .map(|a| a.demand.clone())
             .unwrap_or_default(),
         kind: previous_question.kind.clone(),
-        confidence: confidence_from_text(learner_message),
+        confidence: structured_confidence.or_else(|| confidence_from_text(learner_message)),
         fresh,
         surface_hash,
         surface: None,
@@ -1872,6 +1911,17 @@ pub(crate) async fn run_tutor_inner(
         }
     }
 
+    let learner_confidence = match data.get("confidence") {
+        None => None,
+        Some(v) => {
+            let n = v
+                .as_i64()
+                .filter(|num| (0..=100).contains(num))
+                .ok_or_else(|| AppError::bad_request("Invalid confidence."))?;
+            Some(n)
+        }
+    };
+
     // An old session remains readable after its curriculum topic is removed.
     let lesson = match project.lesson(&session.lesson_id) {
         Ok(l) => l,
@@ -1946,7 +1996,7 @@ pub(crate) async fn run_tutor_inner(
 
     let project_name = project.meta()?.name;
     let (messages_recent, earlier_digest) = recent_session_messages_with_digest(&session.messages);
-    let (prior_sessions, recent_signals) = prior_continuity(project, &session);
+    let (prior_sessions, recent_signals) = prior_continuity(project, &session, learner_confidence);
     let mut context_obj = serde_json::Map::new();
     context_obj.insert("project".to_string(), json!(project_name));
     context_obj.insert("curriculum".to_string(), json!(curriculum));
@@ -2058,6 +2108,7 @@ pub(crate) async fn run_tutor_inner(
         client_turn_id,
         role: "user".to_string(),
         content: learner_message,
+        confidence: learner_confidence,
         question: None,
         web_search: None,
         created_at: Some(timestamp.clone()),
@@ -2067,6 +2118,7 @@ pub(crate) async fn run_tutor_inner(
         client_turn_id: None,
         role: "assistant".to_string(),
         content: reply,
+        confidence: None,
         question: if valid { question.clone() } else { None },
         web_search,
         created_at: Some(timestamp),
@@ -2102,6 +2154,7 @@ pub(crate) async fn run_tutor_inner(
                 Some(parsed_value),
                 prev_q,
                 &learner_text,
+                learner_confidence,
             )?;
         }
     }
@@ -3156,7 +3209,10 @@ mod tests {
         let session = p.new_session(Some(&lesson.id), Some("practice")).unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
         let calls_ref = calls.clone();
-        let model_base = spawn_mock_server(move |_req| {
+        let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
+        let bodies_ref = bodies.clone();
+        let model_base = spawn_mock_server(move |req| {
+            bodies_ref.lock().unwrap().push(req.body.clone());
             let n = calls_ref.fetch_add(1, Ordering::SeqCst) + 1;
             let answer = if n == 1 {
                 json!({
@@ -3202,16 +3258,28 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(p.attempts().unwrap().len(), 0);
-        run_tutor(
+        let invalid = run_tutor(
             &client,
             &p,
             &connection,
             &session.id,
-            &json!({ "message": "Answer: Combos\nConfidence: 80%" }),
+            &json!({ "message": "Answer: Combos", "confidence": 150 }),
+            &cancel,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(invalid.status, 400);
+        let s2 = run_tutor(
+            &client,
+            &p,
+            &connection,
+            &session.id,
+            &json!({ "message": "Answer: Combos\nConfidence: 80%", "confidence": 80 }),
             &cancel,
         )
         .await
         .unwrap();
+        assert_eq!(s2.messages[2].confidence, Some(80));
         run_tutor(
             &client,
             &p,
@@ -3229,6 +3297,12 @@ mod tests {
         assert!(attempts[0].fresh);
         assert!(!attempts[1].fresh);
         assert!(attempts[0].node_id.is_some());
+        {
+            let guard = bodies.lock().unwrap();
+            let payload: Value = serde_json::from_str(guard.last().unwrap()).unwrap();
+            let system = payload["messages"][0]["content"].as_str().unwrap();
+            assert!(system.contains("\"judged\":1"), "{system}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

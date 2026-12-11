@@ -31,7 +31,7 @@ const practice = fs
   .trim();
 
 const ADAPTIVE_GUIDANCE =
-  'Adapt scaffolding, hint specificity, and problem difficulty directly from the learner’s demonstrated reasoning, errors, and recentSignals rather than self-reported confidence alone. Before building advanced ideas, check PROJECT CONTEXT.knowledge and verify or refresh missing or older (daysSince >= 14) prerequisites when relevant.';
+  'Adapt scaffolding, hint specificity, and problem difficulty directly from the learner’s demonstrated reasoning, errors, and recentSignals rather than self-reported confidence alone. Before building advanced ideas, check PROJECT CONTEXT.knowledge and verify or refresh missing or older (daysSince >= 14) prerequisites when relevant. Use recentSignals.calibration counts of recent judged answers by confidence: sure-but-wrong usually means a wrong belief to probe at its premises, and right-but-unsure usually means fragile knowledge to recheck cold in a fresh situation. Never soften a verdict because confidence was high.';
 
 const TEACHING = `You teach for understanding, not exposure. Begin by calibrating what the learner already knows; ask a focused diagnostic question if needed. Work toward the selected curriculum lesson. Build from a foundation the learner understands, motivate every new idea, teach one reasoning step, and ask one concise comprehension check before building on it. Prefer open predictions when the learner can discover the next step, and clear exposition when they cannot. Check actual reasoning, not recognition. If a check fails, diagnose the first misunderstanding and repair it before continuing. Do not rush or overwhelm the learner. ${ADAPTIVE_GUIDANCE} Follow the pedagogical principles below, but speak naturally, never expose internal labels or tool names. Use Markdown and LaTeX math where useful. Keep each turn focused, with one question at a time. If the learner asks to go deeper, follow them while respecting the course goal.\n\n${method}`;
 const PRACTICE = `Use the following original LearnHarness practice methodology. Implement its tool mechanics as natural-language messages, not tool calls. Give one well-posed problem at a time. Do not reveal the solution before the learner attempts it or explicitly asks. Diagnose the first error, offer the smallest necessary hint, and adapt the next problem to the learner's evidence. ${ADAPTIVE_GUIDANCE} Do not pose a new problem until the learner asks to move on after the current one is resolved. Use Markdown and LaTeX math.\n\n${practice}`;
@@ -620,7 +620,7 @@ function learnedContext(graph, curriculum, lesson, queryText, attempts = []) {
     });
 }
 
-function priorContinuity(project, session) {
+function priorContinuity(project, session, learnerConfidence = null) {
   const all = project
     .sessions()
     .filter((s) => s.id !== session.id && s.messages.length > 0);
@@ -643,20 +643,50 @@ function priorContinuity(project, session) {
       if (m.role !== 'user') continue;
       if (/Answer:\s*I don't know/i.test(m.content)) uncertainResponses++;
       const conf = /\bConfidence:\s*(\d{1,3})%/i.exec(m.content);
-      if (conf && s.id === session.id) {
-        const val = Number.parseInt(conf[1], 10);
-        if (Number.isFinite(val)) {
-          lastConfidence = val;
-          if (val < 50) uncertainResponses++;
-        }
+      const structured =
+        Number.isInteger(m.confidence) && s.id === session.id
+          ? m.confidence
+          : null;
+      const val =
+        structured ??
+        (conf && s.id === session.id
+          ? Number.parseInt(conf[1], 10)
+          : undefined);
+      if (Number.isFinite(val)) {
+        lastConfidence = val;
+        if (val < 50) uncertainResponses++;
       }
     }
   }
+  if (Number.isInteger(learnerConfidence)) lastConfidence = learnerConfidence;
+  let calibration;
+  try {
+    const judged = project
+      .attempts()
+      .slice(-50)
+      .filter(
+        (a) =>
+          a.confidence !== null &&
+          a.confidence !== undefined &&
+          ['correct', 'wrong', 'partial'].includes(a.verdict),
+      );
+    if (judged.length)
+      calibration = {
+        judged: judged.length,
+        overconfident: judged.filter(
+          (a) => a.confidence >= 80 && a.verdict !== 'correct',
+        ).length,
+        underconfident: judged.filter(
+          (a) => a.confidence <= 40 && a.verdict === 'correct',
+        ).length,
+      };
+  } catch {}
   const signals =
-    uncertainResponses > 0 || lastConfidence !== undefined
+    uncertainResponses > 0 || lastConfidence !== undefined || calibration
       ? {
           ...(uncertainResponses > 0 ? { uncertainResponses } : {}),
           ...(lastConfidence !== undefined ? { lastConfidence } : {}),
+          ...(calibration ? { calibration } : {}),
         }
       : undefined;
   return {
@@ -960,6 +990,7 @@ function recordAttempt(
   parsed,
   previousQuestion,
   learnerMessage,
+  structuredConfidence = null,
 ) {
   if (!previousQuestion || !parsed) return null;
   const knowledge = (Array.isArray(parsed.knowledge) ? parsed.knowledge : [])
@@ -1000,7 +1031,12 @@ function recordAttempt(
       );
   }
   const confMatch = /\bConfidence:\s*(\d{1,3})%/.exec(learnerMessage);
-  const confidence = confMatch ? Math.min(100, Number(confMatch[1])) : null;
+  const confidence =
+    Number.isInteger(structuredConfidence) && structuredConfidence >= 0 && structuredConfidence <= 100
+      ? structuredConfidence
+      : confMatch
+        ? Math.min(100, Number(confMatch[1]))
+        : null;
   const surfaceHash = createHash('sha256')
     .update(previousQuestion.prompt || '')
     .digest('hex')
@@ -1073,6 +1109,16 @@ export async function runTutor(
       return session;
     }
   }
+  const learnerConfidence =
+    data.confidence === undefined
+      ? null
+      : Number.isInteger(data.confidence) &&
+          data.confidence >= 0 &&
+          data.confidence <= 100
+        ? data.confidence
+        : (() => {
+            throw new AppError('Invalid confidence.');
+          })();
   // An old session remains readable after its curriculum topic is removed.
   let lesson;
   try {
@@ -1114,7 +1160,7 @@ export async function runTutor(
     ),
   }));
   const { recent, earlierDigest } = recentMessagesWithDigest(session.messages);
-  const continuity = priorContinuity(project, session);
+  const continuity = priorContinuity(project, session, learnerConfidence);
   const contextPayload = {
     project: project.meta().name,
     curriculum,
@@ -1182,6 +1228,9 @@ export async function runTutor(
       ...(clientTurnId ? { clientTurnId } : {}),
       role: 'user',
       content: learnerMessage,
+      ...(learnerConfidence !== null
+        ? { confidence: learnerConfidence }
+        : {}),
       createdAt: new Date().toISOString(),
     },
     {
@@ -1211,6 +1260,7 @@ export async function runTutor(
       parsed,
       previousQuestion,
       learnerMessage,
+      learnerConfidence,
     );
   if (lesson.moduleTitle !== 'Archived lesson') {
     const previous = progress[session.lessonId];
