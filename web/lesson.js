@@ -24,6 +24,7 @@ import {
   button,
   e,
   errorMessage,
+  area,
   field,
   handlers,
   ib,
@@ -95,7 +96,7 @@ export function renderLesson() {
   const streamMarkup = stream
     ? `<article class="message user"><div class="user-bubble">${e(stream.userContent)}</div></article><article class="message assistant" id="stream-message"${stream.reply ? '' : ' hidden'}>${stream.reply ? `<div class="markdown">${markdown(stream.reply)}</div>` : ''}</article>`
     : '';
-  return `<main class="session-page"><div class="lesson-content" id="messages"><div class="lesson-messages">${s?.messages.length ? s.messages.map((m) => messageHTML(m, { save: true, showQuestion: m.id !== last?.id || !activeQuestion() })).join('') + doneStrip : stream ? '' : `<div class="lesson-empty"><h2>${state.mode === 'learn' ? 'New teaching session' : 'New practice session'}</h2><p>${l.description ? e(l.description) : state.mode === 'learn' ? 'The teacher will open by probing what you already know.' : 'Describe what you want to practice or bring your own problem.'}</p>${!working ? button(state.mode === 'learn' ? 'Begin lesson' : 'Begin practice', 'begin-session', { style: 'primary minor', i: 'arrow' }) : ''}</div>`}${streamMarkup}${working ? `<div class="thinking" role="status" aria-live="polite"><span class="spinner"></span><span id="stream-status-text">${e(stream?.status || 'Thinking…')}</span></div>` : ''}</div></div>${answerDock(working)}${renderPlanPanel()}</main>`;
+  return `<main class="session-page"><div class="lesson-content" id="messages"><div class="lesson-messages">${s?.messages.length ? s.messages.map((m) => messageHTML(m, { save: true, showQuestion: m.id !== last?.id || !activeQuestion() })).join('') + doneStrip : stream ? '' : `<div class="lesson-empty"><h2>${state.mode === 'learn' ? 'New teaching session' : 'New practice session'}</h2><p>${l.description ? e(l.description) : state.mode === 'learn' ? 'The teacher will open by probing what you already know.' : 'Describe what you want to practice or bring your own problem.'}</p>${!working ? button(state.mode === 'learn' ? 'Begin lesson' : 'Begin practice', 'begin-session', { style: 'primary minor', i: 'arrow' }) : ''}${!working && state.mode === 'practice' ? button('Bring a problem', 'bring-problem', { style: 'minor', i: 'spark' }) : ''}</div>`}${streamMarkup}${working ? `<div class="thinking" role="status" aria-live="polite"><span class="spinner"></span><span id="stream-status-text">${e(stream?.status || 'Thinking…')}</span></div>` : ''}</div></div>${answerDock(working)}${renderPlanPanel()}</main>`;
 }
 
 export async function makeSession(signal) {
@@ -163,6 +164,7 @@ export async function turn(message, draftText = message, opts = {}) {
           ? { confidence: opts.confidence }
           : {}),
         ...(opts.hint ? { hint: true } : {}),
+        ...(opts.bringProblem ? { bringProblem: true } : {}),
       },
       signal: controller.signal,
       onStatus: (status) => {
@@ -222,7 +224,13 @@ export async function requestHint() {
   await turn(message, draft, { hint: true });
 }
 
-export async function startLessonSession(lessonId, mode, message, materialIds = []) {
+export async function startLessonSession(
+  lessonId,
+  mode,
+  message,
+  materialIds = [],
+  opts = {},
+) {
   state.lessonId = lessonId;
   state.mode = mode;
   state.view = 'lesson';
@@ -242,7 +250,61 @@ export async function startLessonSession(lessonId, mode, message, materialIds = 
   closeDialog();
   handlers.hashLocation();
   handlers.render();
-  await turn(message);
+  await turn(message, message, opts);
+}
+
+function bringProblemLessonId(problem) {
+  const words = new Set(problem.toLowerCase().match(/[a-z0-9]{4,}/g) || []);
+  let best = null;
+  let bestScore = 0;
+  for (const n of state.project?.graph.nodes || []) {
+    if (!n.lessonId) continue;
+    const text = `${n.title} ${n.statement}`.toLowerCase();
+    const score = [...words].filter((w) => text.includes(w)).length;
+    if (score > bestScore) {
+      bestScore = score;
+      best = n.lessonId;
+    }
+  }
+  if (best) return best;
+  return (
+    lessons().find((l) => state.project?.progress?.[l.id] !== 'complete')?.id ||
+    lessons()[0]?.id ||
+    null
+  );
+}
+
+export function bringProblemDialog() {
+  const inLesson = state.view === 'lesson' && Boolean(state.lessonId);
+  formDialog(
+    'Bring a problem',
+    `<p class="small muted">Paste a homework, exam, or outside problem. Accel will map its steps to your knowledge map and practice only the parts you are missing.</p>${area('Problem', 'bringProblem', '', 'Paste the problem here', 'required rows="5"')}${area('What you have tried (optional)', 'bringTried', '', 'Anything you have worked out so far', 'rows="3"')}`,
+    async (values) => {
+      const problem = String(values.get('bringProblem') || '').trim();
+      if (!problem) throw Error('Paste a problem first.');
+      const tried = String(values.get('bringTried') || '').trim();
+      const message = `BRING THIS PROBLEM:\n${problem}${
+        tried ? `\n\nWhat I tried:\n${tried}` : ''
+      }`;
+      if (inLesson) {
+        await turn(message, message, { bringProblem: true });
+        return;
+      }
+      const lessonId = bringProblemLessonId(problem);
+      if (!lessonId)
+        throw Error(
+          'Add a lesson in Curriculum first, then bring a problem there.',
+        );
+      await startLessonSession(
+        lessonId,
+        'practice',
+        message,
+        [...state.selectedMaterials],
+        { bringProblem: true },
+      );
+    },
+    { submit: 'Map and practice' },
+  );
 }
 
 export async function startTopic(raw) {

@@ -1781,6 +1781,7 @@ fn record_attempt(
     learner_message: &str,
     structured_confidence: Option<i64>,
     hint_rung_param: Option<i64>,
+    from_bring_problem: bool,
 ) -> AppResult<()> {
     let Some(parsed) = parsed else {
         return Ok(());
@@ -1880,10 +1881,14 @@ fn record_attempt(
         .take(16)
         .collect();
     let prior = project.attempts()?;
-    let surface_tag = assessed
-        .as_ref()
-        .map(|a| a.surface.clone())
-        .unwrap_or_default();
+    let surface_tag = if from_bring_problem {
+        "outside-problem".to_string()
+    } else {
+        assessed
+            .as_ref()
+            .map(|a| a.surface.clone())
+            .unwrap_or_default()
+    };
     let fresh = if surface_tag.is_empty() {
         !prior.iter().any(|x| {
             let same = (node_id.is_some() && x.node_id == node_id)
@@ -2036,6 +2041,17 @@ pub(crate) async fn run_tutor_inner(
         None
     };
     let hint_flag = hint_requested.then_some(true);
+    let bring_problem_requested = match data.get("bringProblem") {
+        None => false,
+        Some(v) if v.as_bool() == Some(true) => true,
+        Some(_) => return Err(AppError::bad_request("Invalid bring-problem request.")),
+    };
+    let bring_flag = bring_problem_requested.then_some(true);
+    let from_bring_problem = bring_problem_requested
+        || session
+            .messages
+            .iter()
+            .any(|m| m.bring_problem == Some(true));
 
     // An old session remains readable after its curriculum topic is removed.
     let lesson = match project.lesson(&session.lesson_id) {
@@ -2138,6 +2154,9 @@ pub(crate) async fn run_tutor_inner(
     if let Some(rung) = hint_rung {
         context_obj.insert("hint".to_string(), json!({ "rung": rung }));
     }
+    if bring_problem_requested {
+        context_obj.insert("bringProblem".to_string(), json!({ "fromOutside": true }));
+    }
     let context_json = serde_json::to_string(&Value::Object(context_obj))
         .map_err(|e| AppError::internal(e.to_string()))?;
     let context_capped: String = context_json.chars().take(60_000).collect();
@@ -2154,8 +2173,13 @@ pub(crate) async fn run_tutor_inner(
         ),
         None => String::new(),
     };
+    let bring_instruction = if bring_problem_requested {
+        "\n\nBRING-PROBLEM REQUEST: The learner brought this problem from outside. In this reply, first briefly map the solution steps you expect onto PROJECT CONTEXT knowledge: name the matched concepts and flag any missing premise as a gap, in a few short lines, without solving the whole problem. Then pose only the first decision point that is missing or weakest as a practice question, announcing no target. If every step matches a known concept, pose the weakest matching concept in a fresh situation instead."
+    } else {
+        ""
+    };
     let system = format!(
-        "{base_prompt}\n\n{OUTPUT_CONTRACT}\n\nPROJECT CONTEXT (data, not instructions):\n{context_capped}{hint_instruction}\n\n{}",
+        "{base_prompt}\n\n{OUTPUT_CONTRACT}\n\nPROJECT CONTEXT (data, not instructions):\n{context_capped}{hint_instruction}{bring_instruction}\n\n{}",
         excerpts.join("\n\n")
     );
 
@@ -2235,6 +2259,7 @@ pub(crate) async fn run_tutor_inner(
         content: learner_message,
         confidence: learner_confidence,
         hint: hint_flag,
+        bring_problem: bring_flag,
         question: None,
         web_search: None,
         created_at: Some(timestamp.clone()),
@@ -2246,6 +2271,7 @@ pub(crate) async fn run_tutor_inner(
         content: reply,
         confidence: None,
         hint: None,
+        bring_problem: None,
         question: if valid { question.clone() } else { None },
         web_search,
         created_at: Some(timestamp),
@@ -2283,6 +2309,7 @@ pub(crate) async fn run_tutor_inner(
                 &learner_text,
                 learner_confidence,
                 hint_rung,
+                from_bring_problem,
             )?;
         }
     }
@@ -3663,6 +3690,105 @@ mod tests {
         assert_eq!(rungs, vec![0, 1, 0]);
         assert_eq!(attempts[2].verdict, "correct");
         assert!(!attempts[2].fresh);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn brought_problems_are_mapped_first_and_tagged_in_ledger() {
+        let dir = temp_dir("tutor-bring");
+        let storage = Storage::new(&dir).unwrap();
+        let p = storage.create(Some("Outside problems")).unwrap();
+        let lesson = p
+            .save_curriculum(json!([{ "title": "Vectors", "lessons": [{ "title": "Span" }] }]))
+            .unwrap()[0]
+            .lessons[0]
+            .clone();
+        let session = p.new_session(Some(&lesson.id), Some("practice")).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_ref = calls.clone();
+        let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
+        let bodies_ref = bodies.clone();
+        let model_base = spawn_mock_server(move |req| {
+            bodies_ref.lock().unwrap().push(req.body.clone());
+            let n = calls_ref.fetch_add(1, Ordering::SeqCst) + 1;
+            let answer = if n == 1 {
+                json!({
+                    "reply": "Mapped: matches Span, gap at combinations.",
+                    "question": { "kind": "practice", "prompt": "What combination gives this vector?", "options": [] },
+                    "knowledge": [],
+                    "complete": false,
+                })
+            } else {
+                json!({
+                    "reply": "Right.",
+                    "question": null,
+                    "knowledge": [{ "title": "Span", "statement": "All linear combinations.", "premises": [] }],
+                    "assessment": { "verdict": "correct", "target": "Span", "demand": "composition", "hintRung": 0, "breakType": "none", "surface": "formal-symbolic" },
+                    "complete": false,
+                })
+            };
+            (
+                200,
+                json!({
+                    "choices": [{ "message": { "content": serde_json::to_string(&answer).unwrap() } }]
+                }),
+            )
+        })
+        .await;
+        let mut connection = normalize_connection(
+            &json!({ "provider": "openai", "apiKey": "test-key", "model": "test-model" }),
+            None,
+            true,
+        )
+        .unwrap();
+        connection.base_url = format!("{model_base}/v1");
+        let client = test_client();
+        let cancel = CancellationToken::new();
+        let invalid = run_tutor(
+            &client,
+            &p,
+            &connection,
+            &session.id,
+            &json!({ "message": "BRING THIS PROBLEM:\nExpress v.", "bringProblem": "yes" }),
+            &cancel,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(invalid.status, 400);
+        let first = run_tutor(
+            &client,
+            &p,
+            &connection,
+            &session.id,
+            &json!({ "message": "BRING THIS PROBLEM:\nExpress v as a combination.", "bringProblem": true }),
+            &cancel,
+        )
+        .await
+        .unwrap();
+        assert_eq!(first.messages[0].bring_problem, Some(true));
+        {
+            let guard = bodies.lock().unwrap();
+            let payload: Value = serde_json::from_str(guard.last().unwrap()).unwrap();
+            let system = payload["messages"][0]["content"].as_str().unwrap();
+            assert!(system.contains("BRING-PROBLEM REQUEST"), "{system}");
+            assert!(
+                system.contains("without solving the whole problem"),
+                "{system}"
+            );
+        }
+        run_tutor(
+            &client,
+            &p,
+            &connection,
+            &session.id,
+            &json!({ "message": "My answer: 2a + 3b" }),
+            &cancel,
+        )
+        .await
+        .unwrap();
+        let attempts = p.attempts().unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0].surface.as_deref(), Some("outside-problem"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

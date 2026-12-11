@@ -506,6 +506,7 @@ function validateSession(value, relative) {
             m.confidence < 0 ||
             m.confidence > 100)) ||
         (m.hint !== undefined && m.hint !== true) ||
+        (m.bringProblem !== undefined && m.bringProblem !== true) ||
         typeof m.content !== 'string' ||
         m.content.length > 500000 ||
         !validMessageSearch(m) ||

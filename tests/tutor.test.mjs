@@ -509,3 +509,73 @@ test('planner sees demonstrated knowledge, progress, and materials', async (t) =
   assert.match(systems.at(-1), /algebra-notes\.txt/);
   assert.match(systems.at(-1), /Vector spaces/);
 });
+
+test('brought problems are mapped first and tagged in the ledger', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-bring-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const systems = [];
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, opts) => {
+    calls++;
+    systems.push(JSON.parse(opts.body).messages[0].content);
+    const out =
+      calls === 1
+        ? {
+            reply: 'Mapped: matches Span, gap at combinations.',
+            question: {
+              kind: 'practice',
+              prompt: 'What combination gives this vector?',
+              options: [],
+            },
+            knowledge: [],
+            complete: false,
+          }
+        : {
+            reply: 'Right.',
+            question: null,
+            knowledge: [
+              { title: 'Span', statement: 'All linear combinations.', premises: [] },
+            ],
+            assessment: {
+              verdict: 'correct',
+              target: 'Span',
+              demand: 'composition',
+              hintRung: 0,
+              breakType: 'none',
+              surface: 'formal-symbolic',
+            },
+            complete: false,
+          };
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify(out) } }],
+    });
+  });
+  const storage = new Storage(dir);
+  const project = storage.create('Outside problems');
+  const lesson = project.saveCurriculum([
+    { title: 'Vectors', lessons: [{ title: 'Span' }] },
+  ])[0].lessons[0];
+  const session = project.newSession(lesson.id, 'practice');
+  const c = normalizeConnection({
+    provider: 'custom',
+    baseUrl: 'http://127.0.0.1:1234',
+    model: 'local',
+  });
+  await assert.rejects(
+    runTutor(project, c, session.id, {
+      message: 'BRING THIS PROBLEM:\nExpress v as a combination.',
+      bringProblem: 'yes',
+    }),
+    /Invalid bring-problem request/,
+  );
+  const first = await runTutor(project, c, session.id, {
+    message: 'BRING THIS PROBLEM:\nExpress v as a combination.',
+    bringProblem: true,
+  });
+  assert.equal(first.messages[0].bringProblem, true);
+  assert.match(systems.at(-1), /BRING-PROBLEM REQUEST/);
+  assert.match(systems.at(-1), /without solving the whole problem/);
+  await runTutor(project, c, session.id, { message: 'My answer: 2a + 3b' });
+  assert.equal(project.attempts().length, 1);
+  assert.equal(project.attempts()[0].surface, 'outside-problem');
+});
