@@ -237,8 +237,24 @@ export function mountGraph(
     ]
       .filter(Boolean)
       .join(' · ');
+    const lastAttempt = [...(project.attempts || [])]
+      .reverse()
+      .find((a) => a.nodeId === node.id);
+    const attemptLabel = {
+      correct: 'right',
+      partial: 'partly right',
+      wrong: 'not yet',
+      unknown: 'not answered yet',
+    };
+    const lastTry = lastAttempt
+      ? `Last try: ${attemptLabel[lastAttempt.verdict] || lastAttempt.verdict}${
+          lastAttempt.hintRung
+            ? `, with hint level ${lastAttempt.hintRung}`
+            : ', no hint'
+        }`
+      : '';
     const canPractice = Boolean(onPracticeConcept || (sourceLesson && onOpenLesson));
-    details.innerHTML = `<aside class="graph-detail"><div class="graph-detail-head between"><span class="caps">Concept</span><button class="icon-button" id="graph-close-detail" aria-label="Close concept">${icon('close')}</button></div><div class="graph-detail-body"><h3>${e(node.title)}</h3><div class="graph-detail-statement markdown">${renderMath ? renderMath(node.statement, false) : `<p>${e(node.statement)}</p>`}</div>${evMeta ? `<div class="small muted" style="margin-bottom:10px">${e(evMeta)}</div>` : ''}${sourceLesson ? `<div class="graph-detail-section"><span class="caps">Lesson</span><button type="button" class="relationship" id="graph-open-lesson">${e(sourceLesson.title)}</button></div>` : ''}${links('Premises', pre)}${links('Leads to', children)}</div><div class="graph-detail-footer">${canPractice ? `<button type="button" class="button minor" id="graph-practice-lesson">${icon('dumbbell')} Practice</button>` : ''}<button type="button" class="button minor ghost danger-text" id="graph-delete-node">${icon('trash')} ${sourceLesson && onOpenLesson ? 'Delete' : 'Delete concept'}</button></div></aside>`;
+    details.innerHTML = `<aside class="graph-detail"><div class="graph-detail-head between"><span class="caps">Concept</span><button class="icon-button" id="graph-close-detail" aria-label="Close concept">${icon('close')}</button></div><div class="graph-detail-body"><h3>${e(node.title)}</h3><div class="graph-detail-statement markdown">${renderMath ? renderMath(node.statement, false) : `<p>${e(node.statement)}</p>`}</div>${evMeta ? `<div class="small muted" style="margin-bottom:10px">${e(evMeta)}</div>` : ''}${lastTry ? `<div class="small muted" style="margin-bottom:10px">${e(lastTry)}</div>` : ''}${sourceLesson ? `<div class="graph-detail-section"><span class="caps">Lesson</span><button type="button" class="relationship" id="graph-open-lesson">${e(sourceLesson.title)}</button></div>` : ''}${links('Premises', pre)}${links('Leads to', children)}</div><div class="graph-detail-footer">${canPractice ? `<button type="button" class="button minor" id="graph-practice-lesson">${icon('dumbbell')} Practice</button>` : ''}<button type="button" class="button minor ghost danger-text" id="graph-delete-node">${icon('trash')} ${sourceLesson && onOpenLesson ? 'Delete' : 'Delete concept'}</button></div></aside>`;
     $('#graph-close-detail').onclick = () => setSelected(null);
     $('#graph-delete-node').onclick = () => onDelete(node.id);
     if (sourceLesson && onOpenLesson) {

@@ -189,6 +189,34 @@ pub struct GraphEdge {
     pub evidence: Option<Vec<Evidence>>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Attempt {
+    pub id: String,
+    pub at: String,
+    pub session_id: String,
+    pub message_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lesson_id: Option<String>,
+    pub mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    pub node_title: String,
+    pub verdict: String,
+    pub hint_rung: i64,
+    pub break_type: String,
+    pub demand: String,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<i64>,
+    pub fresh: bool,
+    pub surface_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Graph {
@@ -269,6 +297,7 @@ pub struct ProjectSnapshot {
     pub generated: Vec<GeneratedNote>,
     pub sessions: Vec<SessionSummary>,
     pub graph: Graph,
+    pub attempts: Vec<Attempt>,
     pub progress: BTreeMap<String, String>,
     pub planner: PlannerState,
     pub storage: BTreeMap<String, CategoryUsage>,
@@ -793,6 +822,7 @@ fn archive_category(relative: &str) -> Option<&'static str> {
         "learning-history/graph.json"
             | "learning-history/progress.json"
             | "learning-history/planner.json"
+            | "learning-history/attempts.json"
     ) {
         return Some("history");
     }
@@ -1176,6 +1206,81 @@ fn validate_graph(value: &Value) -> AppResult<()> {
     Ok(())
 }
 
+fn validate_attempts(value: &Value) -> AppResult<()> {
+    let Some(arr) = value.as_array() else {
+        return Err(AppError::bad_request("Invalid attempt history."));
+    };
+    if arr.len() > 2000 {
+        return Err(AppError::bad_request("Invalid attempt history."));
+    }
+    let optional_id = |obj: &serde_json::Map<String, Value>, key: &str| match obj.get(key) {
+        None | Some(Value::Null) => true,
+        Some(v) => v.as_str().is_some_and(valid_id),
+    };
+    for item in arr {
+        let Some(a) = item.as_object() else {
+            return Err(AppError::bad_request("Invalid attempt record."));
+        };
+        let confidence_ok = match a.get("confidence") {
+            None | Some(Value::Null) => true,
+            Some(v) => v.as_i64().is_some_and(|n| (0..=100).contains(&n)),
+        };
+        let surface_ok = match a.get("surface") {
+            None | Some(Value::Null) => true,
+            Some(v) => v.as_str().is_some_and(|s| s.chars().count() <= 60),
+        };
+        let valid = a.get("id").and_then(Value::as_str).is_some_and(valid_id)
+            && a.get("at").and_then(Value::as_str).is_some_and(|s| {
+                !s.is_empty()
+                    && s.chars().count() <= 40
+                    && chrono::DateTime::parse_from_rfc3339(s).is_ok()
+            })
+            && a.get("sessionId")
+                .and_then(Value::as_str)
+                .is_some_and(valid_id)
+            && a.get("messageId")
+                .and_then(Value::as_str)
+                .is_some_and(valid_id)
+            && optional_id(a, "replyId")
+            && optional_id(a, "lessonId")
+            && a.get("mode")
+                .and_then(Value::as_str)
+                .is_some_and(|m| matches!(m, "learn" | "practice"))
+            && optional_id(a, "nodeId")
+            && a.get("nodeTitle")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.chars().count() <= 300)
+            && a.get("verdict")
+                .and_then(Value::as_str)
+                .is_some_and(|v| matches!(v, "correct" | "partial" | "wrong" | "unknown"))
+            && a.get("hintRung")
+                .and_then(Value::as_i64)
+                .is_some_and(|n| (0..=5).contains(&n))
+            && a.get("breakType").and_then(Value::as_str).is_some_and(|v| {
+                matches!(
+                    v,
+                    "none" | "cue" | "discrimination" | "execution" | "careless" | "structural"
+                )
+            })
+            && a.get("demand")
+                .and_then(Value::as_str)
+                .is_some_and(|v| matches!(v, "recall" | "discrimination" | "composition" | ""))
+            && a.get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(|v| matches!(v, "prediction" | "check" | "practice" | ""))
+            && confidence_ok
+            && a.get("fresh").and_then(Value::as_bool).is_some()
+            && a.get("surfaceHash")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.chars().count() <= 64)
+            && surface_ok;
+        if !valid {
+            return Err(AppError::bad_request("Invalid attempt record."));
+        }
+    }
+    Ok(())
+}
+
 fn validate_progress(value: &Value) -> AppResult<()> {
     let Some(obj) = value.as_object() else {
         return Err(AppError::bad_request("Invalid lesson progress."));
@@ -1470,6 +1575,8 @@ impl Storage {
                 validate_generated(&parse_json(bytes, relative)?, relative)?;
             } else if relative.starts_with("learning-history/sessions/") {
                 validate_session(&parse_json(bytes, relative)?, relative)?;
+            } else if relative == "learning-history/attempts.json" {
+                validate_attempts(&parse_json(bytes, relative)?)?;
             } else if relative == "learning-history/graph.json" {
                 validate_graph(&parse_json(bytes, relative)?)?;
             } else if relative == "learning-history/progress.json" {
@@ -1930,6 +2037,7 @@ impl Project {
             })
             .collect();
         self.write_graph(&Graph { nodes, edges })?;
+        self.prune_attempts(|a| a.session_id != session_id)?;
         self.touch()?;
         Ok(())
     }
@@ -2019,6 +2127,11 @@ impl Project {
             })
             .collect();
         self.write_graph(&Graph { nodes, edges })?;
+        self.prune_attempts(|a| {
+            !(a.session_id == session_id
+                && (removed.contains(&a.message_id)
+                    || a.reply_id.as_ref().is_some_and(|r| removed.contains(r))))
+        })?;
         Ok(session)
     }
 
@@ -2043,6 +2156,40 @@ impl Project {
         Ok(())
     }
 
+    pub fn attempts(&self) -> AppResult<Vec<Attempt>> {
+        read_json_or(&self.file("learning-history/attempts.json")?, Vec::new)
+    }
+
+    pub fn write_attempts(&self, attempts: Vec<Attempt>) -> AppResult<()> {
+        write_json(&self.file("learning-history/attempts.json")?, &attempts)
+    }
+
+    pub fn record_attempt(&self, attempt: Attempt) -> AppResult<()> {
+        let mut attempts = self.attempts()?;
+        if attempts
+            .iter()
+            .any(|a| a.session_id == attempt.session_id && a.message_id == attempt.message_id)
+        {
+            return Ok(());
+        }
+        attempts.push(attempt);
+        if attempts.len() > 2000 {
+            let excess = attempts.len() - 2000;
+            attempts.drain(0..excess);
+        }
+        self.write_attempts(attempts)
+    }
+
+    pub fn prune_attempts<F: FnMut(&Attempt) -> bool>(&self, mut keep: F) -> AppResult<()> {
+        let attempts = self.attempts()?;
+        let before = attempts.len();
+        let next: Vec<Attempt> = attempts.into_iter().filter(|a| keep(a)).collect();
+        if next.len() != before {
+            self.write_attempts(next)?;
+        }
+        Ok(())
+    }
+
     pub fn graph(&self) -> AppResult<Graph> {
         read_json_or(&self.file("learning-history/graph.json")?, Graph::default)
     }
@@ -2063,12 +2210,14 @@ impl Project {
                 .collect(),
         };
         self.write_graph(&updated)?;
+        self.prune_attempts(|a| a.node_id.as_deref() != Some(nid))?;
         self.touch()?;
         Ok(())
     }
 
     pub fn clear_graph(&self) -> AppResult<()> {
         self.write_graph(&Graph::default())?;
+        self.write_attempts(Vec::new())?;
         self.touch()?;
         Ok(())
     }
@@ -2113,6 +2262,7 @@ impl Project {
             generated: self.generated()?,
             sessions,
             graph: self.graph()?,
+            attempts: self.attempts()?,
             progress: self.progress()?,
             planner: self.planner()?,
             storage: self.usage()?,

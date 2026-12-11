@@ -181,3 +181,82 @@ test('consolidates equivalent knowledge claims, rejects prerequisite cycles, and
   assert.match(practiceSystem, /"priorSessions"/);
   assert.match(practiceSystem, /"premises"/);
 });
+
+test('records answered questions in the attempt ledger', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-attempts-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    const out =
+      calls === 1
+        ? {
+            reply: 'First, a check.',
+            question: {
+              kind: 'check',
+              prompt: 'What is the span of a set of vectors?',
+              options: ['All combinations', 'Only the vectors'],
+            },
+            knowledge: [],
+            assessment: { verdict: 'unknown', target: '', demand: 'recall', hintRung: 0, breakType: 'none' },
+            complete: false,
+          }
+        : {
+            reply: 'Right.',
+            question: {
+              kind: 'check',
+              prompt: 'What is the span of a set of vectors?',
+              options: ['All combinations', 'Only the vectors'],
+            },
+            knowledge: [
+              {
+                title: 'Span',
+                statement: 'Span is the set of all linear combinations.',
+                premises: [],
+              },
+            ],
+            assessment: {
+              verdict: 'correct',
+              target: 'Span',
+              demand: 'recall',
+              hintRung: 0,
+              breakType: 'execution',
+            },
+            complete: false,
+          };
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify(out) } }],
+    });
+  });
+  const storage = new Storage(dir);
+  const project = storage.create('Attempts');
+  const lesson = project.saveCurriculum([
+    { title: 'Vectors', lessons: [{ title: 'Span' }] },
+  ])[0].lessons[0];
+  const session = project.newSession(lesson.id, 'practice');
+  const c = normalizeConnection({
+    provider: 'custom',
+    baseUrl: 'http://127.0.0.1:1234',
+    model: 'local',
+  });
+  await runTutor(project, c, session.id, { message: 'begin-span-lesson' });
+  assert.equal(project.attempts().length, 0);
+  await runTutor(project, c, session.id, {
+    message: 'Answer: All combinations\nConfidence: 80%\nMy thinking: weighted sums',
+  });
+  await runTutor(project, c, session.id, {
+    message: 'Answer: All combinations\nConfidence: 70%',
+  });
+  const attempts = project.attempts();
+  assert.equal(attempts.length, 2);
+  const node = project.graph().nodes.find((n) => n.title === 'Span');
+  assert.equal(attempts[0].nodeId, node.id);
+  assert.equal(attempts[0].verdict, 'correct');
+  assert.equal(attempts[0].confidence, 80);
+  assert.equal(attempts[0].breakType, 'none');
+  assert.equal(attempts[0].fresh, true);
+  assert.equal(attempts[1].fresh, false);
+  assert.equal(project.snapshot().attempts.length, 2);
+  project.deleteExchange(session.id, attempts[1].messageId);
+  assert.equal(project.attempts().length, 1);
+});

@@ -317,6 +317,8 @@ export class Storage {
         validateSession(parseJSON(bytes, relative), relative);
       else if (relative === 'learning-history/graph.json')
         validateGraph(parseJSON(bytes, relative));
+      else if (relative === 'learning-history/attempts.json')
+        validateAttempts(parseJSON(bytes, relative));
       else if (relative === 'learning-history/progress.json')
         validateProgress(parseJSON(bytes, relative));
       else if (relative === 'learning-history/planner.json')
@@ -374,7 +376,9 @@ function archiveCategory(relative) {
   if (/^generated\/[a-zA-Z0-9_-]{1,100}\.json$/.test(relative))
     return 'generated';
   if (
-    /^learning-history\/(?:graph|progress|planner)\.json$/.test(relative) ||
+    /^learning-history\/(?:graph|progress|planner|attempts)\.json$/.test(
+      relative,
+    ) ||
     /^learning-history\/sessions\/[a-zA-Z0-9_-]{1,100}\.json$/.test(relative)
   )
     return 'history';
@@ -573,6 +577,61 @@ function removeExchangeEvidence(item, sessionId, messageIds) {
     ]),
   ];
   return sources.length ? { ...item, sources, evidence: remaining } : null;
+}
+export const ATTEMPT_VERDICTS = ['correct', 'partial', 'wrong', 'unknown'];
+export const ATTEMPT_BREAKS = [
+  'none',
+  'cue',
+  'discrimination',
+  'execution',
+  'careless',
+  'structural',
+];
+export const ATTEMPT_DEMANDS = ['recall', 'discrimination', 'composition'];
+export const MAX_ATTEMPTS = 2000;
+function validateAttempts(value) {
+  if (!Array.isArray(value) || value.length > MAX_ATTEMPTS)
+    throw new AppError('Invalid attempt history.');
+  for (const a of value) {
+    if (
+      !a ||
+      typeof a !== 'object' ||
+      !validId(a.id) ||
+      typeof a.at !== 'string' ||
+      a.at.length > 40 ||
+      !Number.isFinite(Date.parse(a.at)) ||
+      !validId(a.sessionId) ||
+      !validId(a.messageId) ||
+      (a.replyId !== undefined && a.replyId !== null && !validId(a.replyId)) ||
+      (a.lessonId !== undefined &&
+        a.lessonId !== null &&
+        !validId(a.lessonId)) ||
+      !['learn', 'practice'].includes(a.mode) ||
+      (a.nodeId !== undefined &&
+        a.nodeId !== null &&
+        !validId(a.nodeId)) ||
+      typeof a.nodeTitle !== 'string' ||
+      a.nodeTitle.length > 300 ||
+      !ATTEMPT_VERDICTS.includes(a.verdict) ||
+      !Number.isInteger(a.hintRung) ||
+      a.hintRung < 0 ||
+      a.hintRung > 5 ||
+      !ATTEMPT_BREAKS.includes(a.breakType) ||
+      ![...ATTEMPT_DEMANDS, ''].includes(a.demand) ||
+      !['prediction', 'check', 'practice', ''].includes(a.kind) ||
+      (a.confidence !== undefined &&
+        a.confidence !== null &&
+        (!Number.isInteger(a.confidence) ||
+          a.confidence < 0 ||
+          a.confidence > 100)) ||
+      typeof a.fresh !== 'boolean' ||
+      typeof a.surfaceHash !== 'string' ||
+      a.surfaceHash.length > 64 ||
+      (a.surface !== undefined &&
+        (typeof a.surface !== 'string' || a.surface.length > 60))
+    )
+      throw new AppError('Invalid attempt record.');
+  }
 }
 function validateProgress(value) {
   if (
@@ -833,6 +892,7 @@ export class Project {
           (!e.sources || e.sources.length),
       );
     this.writeGraph({ nodes, edges });
+    this.pruneAttempts((a) => a.sessionId !== sessionId);
     this.touch();
   }
   deleteExchange(sessionId, messageId) {
@@ -864,6 +924,13 @@ export class Project {
       .map((e) => removeExchangeEvidence(e, sessionId, removed))
       .filter((e) => e && ids.has(e.from) && ids.has(e.to));
     this.writeGraph({ nodes, edges });
+    this.pruneAttempts(
+      (a) =>
+        !(
+          a.sessionId === sessionId &&
+          (removed.has(a.messageId) || removed.has(a.replyId))
+        ),
+    );
     return session;
   }
   progress() {
@@ -878,6 +945,29 @@ export class Project {
     writeJSON(this.file('learning-history/progress.json'), value);
     this.touch();
   }
+  attempts() {
+    return read(this.file('learning-history/attempts.json'), []);
+  }
+  writeAttempts(attempts) {
+    writeJSON(this.file('learning-history/attempts.json'), attempts);
+  }
+  recordAttempt(attempt) {
+    const attempts = this.attempts();
+    if (
+      attempts.some(
+        (a) => a.sessionId === attempt.sessionId && a.messageId === attempt.messageId,
+      )
+    )
+      return attempt;
+    attempts.push(attempt);
+    this.writeAttempts(attempts.slice(-MAX_ATTEMPTS));
+    return attempt;
+  }
+  pruneAttempts(keep) {
+    const attempts = this.attempts();
+    const next = attempts.filter(keep);
+    if (next.length !== attempts.length) this.writeAttempts(next);
+  }
   graph() {
     return read(this.file('learning-history/graph.json'), emptyGraph());
   }
@@ -891,10 +981,12 @@ export class Project {
       nodes: g.nodes.filter((n) => n.id !== nodeId),
       edges: g.edges.filter((e) => e.from !== nodeId && e.to !== nodeId),
     });
+    this.pruneAttempts((a) => a.nodeId !== nodeId);
     this.touch();
   }
   clearGraph() {
     this.writeGraph(emptyGraph());
+    this.writeAttempts([]);
     this.touch();
   }
   planner() {
@@ -920,6 +1012,7 @@ export class Project {
       generated: this.generated(),
       sessions,
       graph: this.graph(),
+      attempts: this.attempts(),
       progress: this.progress(),
       planner: this.planner(),
       storage: this.usage(),

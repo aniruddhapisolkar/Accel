@@ -36,7 +36,7 @@ const ADAPTIVE_GUIDANCE =
 const TEACHING = `You teach for understanding, not exposure. Begin by calibrating what the learner already knows; ask a focused diagnostic question if needed. Work toward the selected curriculum lesson. Build from a foundation the learner understands, motivate every new idea, teach one reasoning step, and ask one concise comprehension check before building on it. Prefer open predictions when the learner can discover the next step, and clear exposition when they cannot. Check actual reasoning, not recognition. If a check fails, diagnose the first misunderstanding and repair it before continuing. Do not rush or overwhelm the learner. ${ADAPTIVE_GUIDANCE} Follow the pedagogical principles below, but speak naturally, never expose internal labels or tool names. Use Markdown and LaTeX math where useful. Keep each turn focused, with one question at a time. If the learner asks to go deeper, follow them while respecting the course goal.\n\n${method}`;
 const PRACTICE = `Use the following original LearnHarness practice methodology. Implement its tool mechanics as natural-language messages, not tool calls. Give one well-posed problem at a time. Do not reveal the solution before the learner attempts it or explicitly asks. Diagnose the first error, offer the smallest necessary hint, and adapt the next problem to the learner's evidence. ${ADAPTIVE_GUIDANCE} Do not pose a new problem until the learner asks to move on after the current one is resolved. Use Markdown and LaTeX math.\n\n${practice}`;
 
-const OUTPUT_CONTRACT = `Respond with a single JSON object, without a code fence, matching this shape: {"reply":"learner-facing Markdown", "question":{"kind":"prediction|check|practice","prompt":"one learner-facing question in Markdown","options":["choice 1","choice 2","choice 3"]}, "knowledge":[{"title":"concise concept or proposition name", "statement":"precise claim the learner has demonstrated", "premises":["exact existing node IDs or titles of new knowledge entries"]}], "complete":false}. The learner sees reply and the question in a separate answer card. Use question for the next prediction, comprehension check, or practice problem; omit it (or set null) when no question is needed. For open-ended questions and problems, use an empty options array. For multiple-choice checks, write two to five plausible options when useful, without an answer key; the app adds an explicit I don't know option. Do not repeat the question in reply. The learner may submit their choice, confidence, and reasoning, or ask for clarification. Use the reasoning as evidence, not confidence alone. The knowledge map stores propositions and reasoning links, not ability ratings. Only add a knowledge claim when the learner's actual answer demonstrates it; never add merely because you explained it, because the curriculum lists it, or because you asked a question. Use an empty knowledge array until evidence exists. Premises must be logical dependencies of the claim, not just nearby topics. Use exact node IDs when available. Set complete=true only when the lesson's objectives have been demonstrated, or the learner explicitly confirms completion. Do not output answer keys in hidden metadata. JSON-escape backslashes in LaTeX, and put Markdown line breaks in JSON strings.`;
+const OUTPUT_CONTRACT = `Respond with a single JSON object, without a code fence, matching this shape: {"reply":"learner-facing Markdown", "question":{"kind":"prediction|check|practice","prompt":"one learner-facing question in Markdown","options":["choice 1","choice 2","choice 3"]}, "knowledge":[{"title":"concise concept or proposition name", "statement":"precise claim the learner has demonstrated", "premises":["exact existing node IDs or titles of new knowledge entries"]}], "assessment":{"verdict":"correct|partial|wrong|unknown","target":"exact existing node ID or title of a knowledge entry added in this same reply, or empty","demand":"recall|discrimination|composition","hintRung":0,"breakType":"none|cue|discrimination|execution|careless|structural"}, "complete":false}. The learner sees reply and the question in a separate answer card. Use question for the next prediction, comprehension check, or practice problem; omit it (or set null) when no question is needed. For open-ended questions and problems, use an empty options array. For multiple-choice checks, write two to five plausible options when useful, without an answer key; the app adds an explicit I don't know option. Do not repeat the question in reply. The learner may submit their choice, confidence, and reasoning, or ask for clarification. Use the reasoning as evidence, not confidence alone. The knowledge map stores propositions and reasoning links, not ability ratings. Only add a knowledge claim when the learner's actual answer demonstrates it; never add merely because you explained it, because the curriculum lists it, or because you asked a question. Use an empty knowledge array until evidence exists. Premises must be logical dependencies of the claim, not just nearby topics. Use exact node IDs when available. Set complete=true only when the lesson's objectives have been demonstrated, or the learner explicitly confirms completion. Do not output answer keys in hidden metadata. When the learner has just answered your previous question, also fill assessment by judging their actual answer (never confidence alone): verdict is how their answer did, target is the concept that answer was about, demand is the kind of demand your previous question made, hintRung is the deepest hint this answer needed (0 for none), and breakType says where a wrong or partial answer first broke (none when correct). When they have not just answered a question, use verdict unknown, empty target, demand recall, hintRung 0, breakType none. JSON-escape backslashes in LaTeX, and put Markdown line breaks in JSON strings.`;
 
 function extractBalancedObject(text) {
   const start = text.indexOf('{');
@@ -896,6 +896,122 @@ function updateKnowledge(project, session, messageId, entries) {
   project.writeGraph(graph);
 }
 
+const ATTEMPT_VERDICTS = ['correct', 'partial', 'wrong', 'unknown'];
+const ATTEMPT_BREAKS = [
+  'none',
+  'cue',
+  'discrimination',
+  'execution',
+  'careless',
+  'structural',
+];
+const ATTEMPT_DEMANDS = ['recall', 'discrimination', 'composition'];
+function assessmentFromModel(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return {
+    verdict: ATTEMPT_VERDICTS.includes(value.verdict) ? value.verdict : null,
+    target:
+      typeof value.target === 'string' ? value.target.trim().slice(0, 300) : '',
+    demand: ATTEMPT_DEMANDS.includes(value.demand) ? value.demand : '',
+    hintRung:
+      Number.isInteger(value.hintRung) && value.hintRung >= 0
+        ? Math.min(5, value.hintRung)
+        : 0,
+    breakType: ATTEMPT_BREAKS.includes(value.breakType) ? value.breakType : '',
+  };
+}
+function recordAttempt(
+  project,
+  session,
+  userMessageId,
+  replyId,
+  parsed,
+  previousQuestion,
+  learnerMessage,
+) {
+  if (!previousQuestion || !parsed) return null;
+  const knowledge = (Array.isArray(parsed.knowledge) ? parsed.knowledge : [])
+    .filter(
+      (e) =>
+        e &&
+        typeof e.title === 'string' &&
+        e.title.trim() &&
+        typeof e.statement === 'string' &&
+        e.statement.trim(),
+    )
+    .slice(0, 30);
+  const assessed = assessmentFromModel(parsed.assessment);
+  let verdict =
+    assessed?.verdict || (knowledge.length ? 'correct' : 'unknown');
+  if (/Answer:\s*I don't know/i.test(learnerMessage) && verdict === 'correct')
+    verdict = 'unknown';
+  const graph = project.graph();
+  const target = assessed?.target || '';
+  let node = null;
+  if (target) {
+    node =
+      graph.nodes.find((n) => n.id === target) ||
+      graph.nodes.find((n) => n.title.toLowerCase() === target.toLowerCase()) ||
+      findMatchingNode(graph.nodes, target, target);
+  }
+  if (!node && knowledge.length) {
+    const first = knowledge[0];
+    node =
+      findMatchingNode(
+        graph.nodes,
+        first.title.trim().slice(0, 200),
+        first.statement.trim().slice(0, 4000),
+      ) ||
+      graph.nodes.find(
+        (n) =>
+          n.title.toLowerCase() === first.title.trim().toLowerCase(),
+      );
+  }
+  const confMatch = /\bConfidence:\s*(\d{1,3})%/.exec(learnerMessage);
+  const confidence = confMatch ? Math.min(100, Number(confMatch[1])) : null;
+  const surfaceHash = createHash('sha256')
+    .update(previousQuestion.prompt || '')
+    .digest('hex')
+    .slice(0, 16);
+  const nodeTitle = (node?.title || target || knowledge[0]?.title || '')
+    .trim()
+    .slice(0, 300);
+  const sameConcept = (x) =>
+    (node && x.nodeId === node.id) ||
+    (!!nodeTitle && x.nodeTitle.toLowerCase() === nodeTitle.toLowerCase());
+  const fresh = !project
+    .attempts()
+    .some((x) => sameConcept(x) && x.surfaceHash === surfaceHash);
+  const attempt = {
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    sessionId: session.id,
+    messageId: userMessageId,
+    replyId,
+    lessonId: session.lessonId,
+    mode: session.mode,
+    nodeId: node?.id || null,
+    nodeTitle,
+    verdict,
+    hintRung: assessed?.hintRung || 0,
+    breakType:
+      verdict === 'correct'
+        ? 'none'
+        : assessed?.breakType && assessed.breakType !== 'none'
+          ? assessed.breakType
+          : verdict === 'wrong' || verdict === 'partial'
+            ? 'execution'
+            : 'none',
+    demand: assessed?.demand || '',
+    kind: previousQuestion.kind || '',
+    confidence,
+    fresh,
+    surfaceHash,
+  };
+  project.recordAttempt(attempt);
+  return attempt;
+}
+
 export async function runTutor(
   project,
   connection,
@@ -943,6 +1059,7 @@ export async function runTutor(
   const lastAssistant = [...session.messages]
     .reverse()
     .find((m) => m.role === 'assistant');
+  const previousQuestion = lastAssistant?.question || null;
   const retrievalQuery = [
     lesson.title,
     lesson.description,
@@ -1026,9 +1143,10 @@ export async function runTutor(
     ? parsed.reply.trim()
     : extractPartialReply(raw) || raw;
   const replyId = randomUUID();
+  const userId = randomUUID();
   session.messages.push(
     {
-      id: randomUUID(),
+      id: userId,
       ...(clientTurnId ? { clientTurnId } : {}),
       role: 'user',
       content: learnerMessage,
@@ -1052,6 +1170,16 @@ export async function runTutor(
   project.saveSession(session);
   if (valid && session.messages.length > 2)
     updateKnowledge(project, session, replyId, parsed.knowledge);
+  if (valid)
+    recordAttempt(
+      project,
+      session,
+      userId,
+      replyId,
+      parsed,
+      previousQuestion,
+      learnerMessage,
+    );
   if (lesson.moduleTitle !== 'Archived lesson') {
     const previous = progress[session.lessonId];
     if (
