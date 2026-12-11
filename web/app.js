@@ -32,6 +32,7 @@ import {
   activeQuestion,
   makeSession,
   renderLesson,
+  requestHint,
   renderPlanPanel,
   startTopic,
   turn,
@@ -1045,6 +1046,9 @@ document.addEventListener('click', async (event) => {
           state.confidence = 50;
           render();
         }
+        break;
+      case 'hint-request':
+        await requestHint();
         break;
       case 'begin-session':
         await turn(

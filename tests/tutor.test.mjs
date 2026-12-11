@@ -366,3 +366,88 @@ test('structured confidence is stored and feeds calibration', async (t) => {
   assert.match(systems.at(-1), /"overconfident":1/);
   assert.match(systems.at(-1), /"lastConfidence":90/);
 });
+
+test('hint requests climb one rung at a time and are recorded', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-hints-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const systems = [];
+  let calls = 0;
+  const question = {
+    kind: 'check',
+    prompt: 'What is span?',
+    options: ['Combos', 'Vectors'],
+  };
+  t.mock.method(globalThis, 'fetch', async (_url, opts) => {
+    calls++;
+    systems.push(JSON.parse(opts.body).messages[0].content);
+    const out =
+      calls === 1
+        ? { reply: 'A check.', question, knowledge: [], complete: false }
+        : calls === 2
+          ? {
+              reply: 'Hint step one.',
+              question,
+              knowledge: [],
+              assessment: { verdict: 'unknown', target: 'Span', demand: 'recall', hintRung: 5, breakType: 'none' },
+              complete: false,
+            }
+          : calls === 3
+            ? {
+                reply: 'Hint step two.',
+                question,
+                knowledge: [],
+                assessment: { verdict: 'unknown', target: 'Span', demand: 'recall', hintRung: 5, breakType: 'none' },
+                complete: false,
+              }
+            : {
+                reply: 'Right.',
+                question: null,
+                knowledge: [
+                  { title: 'Span', statement: 'All linear combinations.', premises: [] },
+                ],
+                assessment: { verdict: 'correct', target: 'Span', demand: 'recall', hintRung: 0, breakType: 'none' },
+                complete: false,
+              };
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify(out) } }],
+    });
+  });
+  const storage = new Storage(dir);
+  const project = storage.create('Hints');
+  const lesson = project.saveCurriculum([
+    { title: 'Vectors', lessons: [{ title: 'Span' }] },
+  ])[0].lessons[0];
+  const session = project.newSession(lesson.id, 'practice');
+  const c = normalizeConnection({
+    provider: 'custom',
+    baseUrl: 'http://127.0.0.1:1234',
+    model: 'local',
+  });
+  await runTutor(project, c, session.id, { message: 'begin' });
+  await assert.rejects(
+    runTutor(project, c, session.id, { message: 'hint please', hint: 'yes' }),
+    /Invalid hint request/,
+  );
+  const afterHints = await runTutor(project, c, session.id, {
+    message: 'Please give me the smallest hint.',
+    hint: true,
+  });
+  assert.equal(afterHints.messages.at(-2).hint, true);
+  await runTutor(project, c, session.id, {
+    message: 'Please give me the smallest hint. My thinking so far: sums',
+    hint: true,
+  });
+  assert.match(systems[1], /HINT REQUEST \(rung 0 of 5\)/);
+  assert.match(systems[2], /HINT REQUEST \(rung 1 of 5\)/);
+  await runTutor(project, c, session.id, {
+    message: 'Answer: Combos\nConfidence: 60%',
+  });
+  const attempts = project.attempts();
+  assert.deepEqual(
+    attempts.map((a) => a.hintRung),
+    [0, 1, 0],
+  );
+  assert.equal(attempts[0].verdict, 'unknown');
+  assert.equal(attempts[2].verdict, 'correct');
+  assert.equal(attempts[2].fresh, false);
+});

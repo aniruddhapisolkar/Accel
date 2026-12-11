@@ -43,6 +43,18 @@ export function activeQuestion() {
   return message?.role === 'assistant' ? message.question : null;
 }
 
+export function trailingHints() {
+  let count = 0;
+  const messages = state.session?.messages || [];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === 'user' && m.hint) count++;
+    else if (m.role === 'assistant') continue;
+    else break;
+  }
+  return Math.min(5, count);
+}
+
 export function renderPlanPanel() {
   if (!state.planVisible) return '';
   const lesson = selectedLesson(),
@@ -60,7 +72,7 @@ export function answerDock(working) {
   const options = hasChoices
     ? `<div class="quiz-options">${question.options.map((option, i) => `<label class="quiz-option ${state.answerChoice === String(i) ? 'selected' : ''}"><input type="radio" name="choice" value="${i}" ${state.answerChoice === String(i) ? 'checked' : ''} ${working ? 'disabled' : ''}><span class="markdown">${markdown(option)}</span></label>`).join('')}<label class="quiz-option unknown ${state.answerChoice === 'unknown' ? 'selected' : ''}"><input type="radio" name="choice" value="unknown" ${state.answerChoice === 'unknown' ? 'checked' : ''} ${working ? 'disabled' : ''}><span>I don't know</span></label></div>`
     : '';
-  return `<div class="session-dock question-dock-wrap"><div class="dock-inner">${sourceChips()}${dockSetup() ? `<div class="dock-actions">${dockSetup()}</div>` : ''}<form id="lesson-form" class="question-dock" data-drop-composer><section class="question-body"><div class="caps question-kind">${questionLabel(question.kind)}</div><div class="markdown question-prompt">${markdown(question.prompt)}</div>${options}</section><div class="confidence-row"><label class="caps" for="confidence">Confidence</label><input id="confidence" name="confidence" type="range" min="0" max="100" value="${state.confidence}" style="--confidence:${state.confidence}%" ${working ? 'disabled' : ''}><output id="confidence-value">${state.confidence}%</output></div><div class="thinking-wrap"><label class="caps" for="lesson-message">Your thinking</label><textarea id="lesson-message" name="message" aria-label="Your message" placeholder="${hasChoices ? 'Why this answer? Whatever comes to mind.' : 'Work through your answer. Whatever comes to mind.'}" rows="1" ${working ? 'disabled' : ''}>${e(state.draft)}</textarea><div class="thinking-footer"><span class="small muted">Enter submits · Shift+Enter newline</span><span class="spacer"></span>${ib('paperclip', 'choose-materials', 'Attach files', {}, 'composer-attach')}${working ? button('Stop', 'stop', { i: 'stop', style: 'danger' }) : `<button class="button primary submit-answer" type="submit" ${!state.draft.trim() && !state.answerChoice ? 'disabled' : ''}>Submit answer</button>`}</div></div></form>${footer}</div></div>`;
+  return `<div class="session-dock question-dock-wrap"><div class="dock-inner">${sourceChips()}${dockSetup() ? `<div class="dock-actions">${dockSetup()}</div>` : ''}<form id="lesson-form" class="question-dock" data-drop-composer><section class="question-body"><div class="caps question-kind">${questionLabel(question.kind)}</div><div class="markdown question-prompt">${markdown(question.prompt)}</div>${options}</section><div class="confidence-row"><label class="caps" for="confidence">Confidence</label><input id="confidence" name="confidence" type="range" min="0" max="100" value="${state.confidence}" style="--confidence:${state.confidence}%" ${working ? 'disabled' : ''}><output id="confidence-value">${state.confidence}%</output></div><div class="thinking-wrap"><label class="caps" for="lesson-message">Your thinking</label><textarea id="lesson-message" name="message" aria-label="Your message" placeholder="${hasChoices ? 'Why this answer? Whatever comes to mind.' : 'Work through your answer. Whatever comes to mind.'}" rows="1" ${working ? 'disabled' : ''}>${e(state.draft)}</textarea><div class="thinking-footer"><span class="small muted">Enter submits · Shift+Enter newline</span><span class="spacer"></span>${button(trailingHints() ? 'One more hint step' : 'Give me a hint', 'hint-request', { style: 'minor', i: 'spark', disabled: working || trailingHints() >= 5, title: trailingHints() >= 5 ? 'That was the biggest hint step' : 'Get the smallest useful hint for this question' })}${ib('paperclip', 'choose-materials', 'Attach files', {}, 'composer-attach')}${working ? button('Stop', 'stop', { i: 'stop', style: 'danger' }) : `<button class="button primary submit-answer" type="submit" ${!state.draft.trim() && !state.answerChoice ? 'disabled' : ''}>Submit answer</button>`}</div></div></form>${footer}</div></div>`;
 }
 
 export function renderLesson() {
@@ -150,6 +162,7 @@ export async function turn(message, draftText = message, opts = {}) {
         ...(Number.isInteger(opts.confidence)
           ? { confidence: opts.confidence }
           : {}),
+        ...(opts.hint ? { hint: true } : {}),
       },
       signal: controller.signal,
       onStatus: (status) => {
@@ -198,6 +211,15 @@ export async function turn(message, draftText = message, opts = {}) {
     handlers.scrollMessages();
     $('#lesson-form textarea')?.focus();
   }
+}
+
+export async function requestHint() {
+  if (!activeQuestion()) return;
+  const draft = state.draft.trim();
+  const message = draft
+    ? `Please give me the smallest hint. My thinking so far: ${draft}`
+    : 'Please give me the smallest hint.';
+  await turn(message, draft, { hint: true });
 }
 
 export async function startLessonSession(lessonId, mode, message, materialIds = []) {

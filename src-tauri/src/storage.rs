@@ -136,6 +136,8 @@ pub struct SessionMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidence: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<Question>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_search: Option<WebSearchRecord>,
@@ -1086,6 +1088,7 @@ fn validate_session(value: &Value, relative: &str) -> AppResult<()> {
                 .is_some_and(|s| s.encode_utf16().count() <= 500_000)
             || m.get("confidence")
                 .is_some_and(|v| !v.as_i64().is_some_and(|num| (0..=100).contains(&num)))
+            || m.get("hint").is_some_and(|v| v.as_bool() != Some(true))
             || !valid_message_search(m)
         {
             return Err(AppError::bad_request("Invalid learning session."));
@@ -2549,6 +2552,7 @@ mod tests {
             role: "user".into(),
             content: "What is a span?".into(),
             confidence: None,
+            hint: None,
             question: None,
             web_search: None,
             created_at: None,
@@ -2795,6 +2799,7 @@ mod tests {
                 role: "user".into(),
                 content: "Q1".into(),
                 confidence: None,
+                hint: None,
                 question: None,
                 web_search: None,
                 created_at: None,
@@ -2805,6 +2810,7 @@ mod tests {
                 role: "assistant".into(),
                 content: "A1".into(),
                 confidence: None,
+                hint: None,
                 question: None,
                 web_search: None,
                 created_at: None,
@@ -2815,6 +2821,7 @@ mod tests {
                 role: "user".into(),
                 content: "Q2".into(),
                 confidence: None,
+                hint: None,
                 question: None,
                 web_search: None,
                 created_at: None,
@@ -2825,6 +2832,7 @@ mod tests {
                 role: "assistant".into(),
                 content: "A2".into(),
                 confidence: None,
+                hint: None,
                 question: None,
                 web_search: None,
                 created_at: None,
