@@ -208,6 +208,36 @@ export const statusLabel = (status) =>
 export const statusDot = (status) =>
   `<span class="lesson-status ${status === 'complete' ? 'complete' : status === 'started' ? 'started' : ''}" title="${statusLabel(status)}"></span>`;
 
+export const masteryLabel = (state) =>
+  ({
+    taught: 'Taught, not yet known cold',
+    cold: 'Known cold',
+    discriminated: 'Can tell cases apart',
+    composed: 'Can use in a full chain',
+  })[state] || 'Taught, not yet known cold';
+
+export function nodeMastery(nodeId, attempts = state.project?.attempts || []) {
+  let level = 0;
+  let lastAttemptAt = null;
+  let lastColdAt = null;
+  for (const a of attempts) {
+    if (a.nodeId !== nodeId) continue;
+    if (!lastAttemptAt || a.at > lastAttemptAt) lastAttemptAt = a.at;
+    if (a.verdict === 'correct' && a.hintRung === 0 && a.fresh) {
+      level = Math.max(level, 1);
+      if (!lastColdAt || a.at > lastColdAt) lastColdAt = a.at;
+      if (a.demand === 'discrimination') level = Math.max(level, 2);
+      if (a.demand === 'composition') level = Math.max(level, 3);
+    }
+  }
+  return {
+    state: ['taught', 'cold', 'discriminated', 'composed'][level],
+    level,
+    lastAttemptAt,
+    lastColdAt,
+  };
+}
+
 export function safeSourceURL(value) {
   try {
     const url = new URL(value);

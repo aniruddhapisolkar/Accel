@@ -499,7 +499,7 @@ body,
 .chain-table-head,
 .chain-table-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 64px 100px;
+  grid-template-columns: minmax(0, 1fr) 64px 110px 100px;
   gap: 12px;
   align-items: center;
   padding: 10px 16px;
@@ -1603,7 +1603,7 @@ dialog.settings-dialog[open] {
   }
   .chain-table-head,
   .chain-table-row {
-    grid-template-columns: minmax(0, 1fr) 44px 76px;
+    grid-template-columns: minmax(0, 1fr) 36px 84px 76px;
     gap: 8px;
   }
   .settings-rail {

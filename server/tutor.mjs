@@ -526,7 +526,28 @@ function questionFromModel(value, mode) {
   };
 }
 
-function learnedContext(graph, curriculum, lesson, queryText) {
+export function nodeMastery(nodeId, attempts = []) {
+  let level = 0;
+  let lastAttemptAt = null;
+  let lastColdAt = null;
+  for (const a of attempts) {
+    if (a.nodeId !== nodeId) continue;
+    if (!lastAttemptAt || a.at > lastAttemptAt) lastAttemptAt = a.at;
+    if (a.verdict === 'correct' && a.hintRung === 0 && a.fresh) {
+      level = Math.max(level, 1);
+      if (!lastColdAt || a.at > lastColdAt) lastColdAt = a.at;
+      if (a.demand === 'discrimination') level = Math.max(level, 2);
+      if (a.demand === 'composition') level = Math.max(level, 3);
+    }
+  }
+  return {
+    state: ['taught', 'cold', 'discriminated', 'composed'][level],
+    level,
+    lastAttemptAt,
+    lastColdAt,
+  };
+}
+function learnedContext(graph, curriculum, lesson, queryText, attempts = []) {
   const lessonTitles = new Map();
   for (const m of curriculum) {
     for (const l of m.lessons) lessonTitles.set(l.id, l.title);
@@ -577,10 +598,21 @@ function learnedContext(graph, curriculum, lesson, queryText) {
           if (days >= 7) daysSince = days;
         }
       }
+      const mastery = nodeMastery(n.id, attempts);
+      let coldDaysAgo;
+      if (mastery.lastColdAt) {
+        const ms = Date.parse(mastery.lastColdAt);
+        if (Number.isFinite(ms)) {
+          const days = Math.floor((nowMs - ms) / 86400000);
+          if (days >= 1) coldDaysAgo = days;
+        }
+      }
       return {
         id: n.id,
         title: n.title,
         statement: n.statement,
+        mastery: mastery.state,
+        ...(coldDaysAgo !== undefined ? { coldDaysAgo } : {}),
         ...(lessonName ? { lesson: lessonName } : {}),
         ...(premises?.length ? { premises } : {}),
         ...(daysSince !== undefined ? { daysSince } : {}),
@@ -1087,7 +1119,7 @@ export async function runTutor(
     project: project.meta().name,
     curriculum,
     currentLesson: lesson,
-    knowledge: learnedContext(graph, rawCurriculum, lesson, retrievalQuery),
+    knowledge: learnedContext(graph, rawCurriculum, lesson, retrievalQuery, project.attempts()),
     ...(continuity.priorSessions
       ? { priorSessions: continuity.priorSessions }
       : {}),

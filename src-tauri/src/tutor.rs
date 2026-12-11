@@ -993,11 +993,41 @@ fn question_from_model(value: Option<&Value>, mode: &str) -> Option<Question> {
     })
 }
 
+fn node_mastery(node_id: &str, attempts: &[Attempt]) -> (&'static str, Option<String>) {
+    let mut level = 0_i64;
+    let mut last_cold: Option<String> = None;
+    for a in attempts {
+        if a.node_id.as_deref() != Some(node_id) {
+            continue;
+        }
+        if a.verdict == "correct" && a.hint_rung == 0 && a.fresh {
+            level = level.max(1);
+            if last_cold.as_deref().is_none_or(|prev| a.at.as_str() > prev) {
+                last_cold = Some(a.at.clone());
+            }
+            if a.demand == "discrimination" {
+                level = level.max(2);
+            }
+            if a.demand == "composition" {
+                level = level.max(3);
+            }
+        }
+    }
+    let state = match level {
+        1 => "cold",
+        2 => "discriminated",
+        3 => "composed",
+        _ => "taught",
+    };
+    (state, last_cold)
+}
+
 fn learned_context(
     graph: &crate::storage::Graph,
     curriculum: &[Module],
     lesson: &LessonWithModule,
     query_text: &str,
+    attempts: &[Attempt],
 ) -> Value {
     let mut lesson_titles: HashMap<&str, &str> = HashMap::new();
     for m in curriculum {
@@ -1061,6 +1091,16 @@ fn learned_context(
             obj.insert("id".to_string(), json!(n.id));
             obj.insert("title".to_string(), json!(n.title));
             obj.insert("statement".to_string(), json!(n.statement));
+            let (mastery_state, last_cold) = node_mastery(&n.id, attempts);
+            obj.insert("mastery".to_string(), json!(mastery_state));
+            if let Some(cold_at) = last_cold {
+                if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&cold_at) {
+                    let days = (now_dt - dt.with_timezone(&Utc)).num_days();
+                    if days >= 1 {
+                        obj.insert("coldDaysAgo".to_string(), json!(days));
+                    }
+                }
+            }
             if let Some(ref lid) = n.lesson_id {
                 if let Some(title) = lesson_titles.get(lid.as_str()) {
                     obj.insert("lesson".to_string(), json!(title));
@@ -1913,7 +1953,13 @@ pub(crate) async fn run_tutor_inner(
     context_obj.insert("currentLesson".to_string(), json!(lesson));
     context_obj.insert(
         "knowledge".to_string(),
-        learned_context(&graph, &raw_curriculum, &lesson, &retrieval_query),
+        learned_context(
+            &graph,
+            &raw_curriculum,
+            &lesson,
+            &retrieval_query,
+            &project.attempts().unwrap_or_default(),
+        ),
     );
     if let Some(prior) = prior_sessions {
         context_obj.insert("priorSessions".to_string(), prior);
@@ -3184,6 +3230,68 @@ mod tests {
         assert!(!attempts[1].fresh);
         assert!(attempts[0].node_id.is_some());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cold_use_states_rise_only_on_unaided_fresh_answers() {
+        fn att(verdict: &str, hint_rung: i64, fresh: bool, demand: &str) -> Attempt {
+            Attempt {
+                id: "a1".to_string(),
+                at: "2026-01-01T00:00:00.000Z".to_string(),
+                session_id: "s1".to_string(),
+                message_id: "m1".to_string(),
+                reply_id: None,
+                lesson_id: None,
+                mode: "practice".to_string(),
+                node_id: Some("n1".to_string()),
+                node_title: "Span".to_string(),
+                verdict: verdict.to_string(),
+                hint_rung,
+                break_type: "none".to_string(),
+                demand: demand.to_string(),
+                kind: "practice".to_string(),
+                confidence: None,
+                fresh,
+                surface_hash: "h".to_string(),
+                surface: None,
+            }
+        }
+        assert_eq!(node_mastery("n1", &[]).0, "taught");
+        assert_eq!(
+            node_mastery("n1", &[att("wrong", 0, true, "recall")]).0,
+            "taught"
+        );
+        assert_eq!(
+            node_mastery("n1", &[att("correct", 1, true, "recall")]).0,
+            "taught"
+        );
+        assert_eq!(
+            node_mastery("n1", &[att("correct", 0, false, "recall")]).0,
+            "taught"
+        );
+        assert_eq!(
+            node_mastery("n1", &[att("correct", 0, true, "recall")]).0,
+            "cold"
+        );
+        assert_eq!(
+            node_mastery(
+                "n1",
+                &[
+                    att("correct", 0, true, "recall"),
+                    att("correct", 0, true, "discrimination")
+                ]
+            )
+            .0,
+            "discriminated"
+        );
+        assert_eq!(
+            node_mastery("n1", &[att("correct", 0, true, "composition")]).0,
+            "composed"
+        );
+        assert_eq!(
+            node_mastery("other", &[att("correct", 0, true, "recall")]).0,
+            "taught"
+        );
     }
 
     #[tokio::test]

@@ -51,6 +51,8 @@ import {
   ib,
   icon,
   lessons,
+  masteryLabel,
+  nodeMastery,
   purl,
   restoreDraft,
   root,
@@ -410,6 +412,8 @@ function render() {
         }
       },
       onDelete: deleteGraphNode,
+      nodeMastery,
+      masteryLabel,
       hasProject: Boolean(state.project),
       progress: state.project?.progress || {},
     });

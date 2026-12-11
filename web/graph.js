@@ -103,6 +103,8 @@ export function mountGraph(
     onOpenLesson,
     onPracticeConcept,
     onDelete,
+    nodeMastery = null,
+    masteryLabel = null,
     hasProject = false,
     progress = {},
   },
@@ -237,6 +239,19 @@ export function mountGraph(
     ]
       .filter(Boolean)
       .join(' · ');
+    const labelFor =
+      masteryLabel ||
+      ((s) =>
+        ({
+          taught: 'Taught, not yet known cold',
+          cold: 'Known cold',
+          discriminated: 'Can tell cases apart',
+          composed: 'Can use in a full chain',
+        })[s] || 'Taught, not yet known cold');
+    const mastery = nodeMastery
+      ? nodeMastery(node.id, project.attempts || [])
+      : { state: 'taught' };
+    const masteryText = labelFor(mastery.state);
     const lastAttempt = [...(project.attempts || [])]
       .reverse()
       .find((a) => a.nodeId === node.id);
@@ -254,7 +269,7 @@ export function mountGraph(
         }`
       : '';
     const canPractice = Boolean(onPracticeConcept || (sourceLesson && onOpenLesson));
-    details.innerHTML = `<aside class="graph-detail"><div class="graph-detail-head between"><span class="caps">Concept</span><button class="icon-button" id="graph-close-detail" aria-label="Close concept">${icon('close')}</button></div><div class="graph-detail-body"><h3>${e(node.title)}</h3><div class="graph-detail-statement markdown">${renderMath ? renderMath(node.statement, false) : `<p>${e(node.statement)}</p>`}</div>${evMeta ? `<div class="small muted" style="margin-bottom:10px">${e(evMeta)}</div>` : ''}${lastTry ? `<div class="small muted" style="margin-bottom:10px">${e(lastTry)}</div>` : ''}${sourceLesson ? `<div class="graph-detail-section"><span class="caps">Lesson</span><button type="button" class="relationship" id="graph-open-lesson">${e(sourceLesson.title)}</button></div>` : ''}${links('Premises', pre)}${links('Leads to', children)}</div><div class="graph-detail-footer">${canPractice ? `<button type="button" class="button minor" id="graph-practice-lesson">${icon('dumbbell')} Practice</button>` : ''}<button type="button" class="button minor ghost danger-text" id="graph-delete-node">${icon('trash')} ${sourceLesson && onOpenLesson ? 'Delete' : 'Delete concept'}</button></div></aside>`;
+    details.innerHTML = `<aside class="graph-detail"><div class="graph-detail-head between"><span class="caps">Concept</span><button class="icon-button" id="graph-close-detail" aria-label="Close concept">${icon('close')}</button></div><div class="graph-detail-body"><h3>${e(node.title)}</h3><div class="graph-detail-statement markdown">${renderMath ? renderMath(node.statement, false) : `<p>${e(node.statement)}</p>`}</div>${evMeta ? `<div class="small muted" style="margin-bottom:10px">${e(evMeta)}</div>` : ''}<div class="small" style="margin-bottom:10px">${e(masteryText)}</div>${lastTry ? `<div class="small muted" style="margin-bottom:10px">${e(lastTry)}</div>` : ''}${sourceLesson ? `<div class="graph-detail-section"><span class="caps">Lesson</span><button type="button" class="relationship" id="graph-open-lesson">${e(sourceLesson.title)}</button></div>` : ''}${links('Premises', pre)}${links('Leads to', children)}</div><div class="graph-detail-footer">${canPractice ? `<button type="button" class="button minor" id="graph-practice-lesson">${icon('dumbbell')} Practice</button>` : ''}<button type="button" class="button minor ghost danger-text" id="graph-delete-node">${icon('trash')} ${sourceLesson && onOpenLesson ? 'Delete' : 'Delete concept'}</button></div></aside>`;
     $('#graph-close-detail').onclick = () => setSelected(null);
     $('#graph-delete-node').onclick = () => onDelete(node.id);
     if (sourceLesson && onOpenLesson) {
@@ -323,7 +338,7 @@ export function mountGraph(
     if (state.view === 'list') {
       svg = null;
       group = null;
-      body.innerHTML = `<div class="chains-table"><div class="chain-table-head"><span>Concept</span><span>Links</span><span>Created</span></div>${nodes.length ? nodes.map((n) => `<button class="chain-table-row ${state.selected === n.id ? 'selected' : ''}" data-node-id="${e(n.id)}"><div><strong>${e(n.title)}</strong><small>${renderMath ? renderMath(n.statement, true) : e(n.statement)}</small></div><span>${fullEdges.filter((x) => x.from === n.id || x.to === n.id).length}</span><span>${e(n.createdAt?.slice(0, 10) || '—')}</span></button>`).join('') : '<div class="chain-table-empty">No matching concepts.</div>'}</div>`;
+      body.innerHTML = `<div class="chains-table"><div class="chain-table-head"><span>Concept</span><span>Links</span><span>State</span><span>Created</span></div>${nodes.length ? nodes.map((n) => `<button class="chain-table-row ${state.selected === n.id ? 'selected' : ''}" data-node-id="${e(n.id)}"><div><strong>${e(n.title)}</strong><small>${renderMath ? renderMath(n.statement, true) : e(n.statement)}</small></div><span>${fullEdges.filter((x) => x.from === n.id || x.to === n.id).length}</span><span>${e((() => { const s = nodeMastery ? nodeMastery(n.id, project.attempts || []).state : 'taught'; return { taught: 'Taught', cold: 'Known cold', discriminated: 'Tells apart', composed: 'Full chain' }[s] || 'Taught'; })())}</span><span>${e(n.createdAt?.slice(0, 10) || '—')}</span></button>`).join('') : '<div class="chain-table-empty">No matching concepts.</div>'}</div>`;
       body
         .querySelectorAll('[data-node-id]')
         .forEach((b) => (b.onclick = () => setSelected(b.dataset.nodeId)));

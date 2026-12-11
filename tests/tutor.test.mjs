@@ -5,7 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { normalizeConnection } from '../server/models.mjs';
 import { Storage } from '../server/storage.mjs';
-import { extractJSON, repairLatexControlChars, runTutor } from '../server/tutor.mjs';
+import {
+  extractJSON,
+  nodeMastery,
+  repairLatexControlChars,
+  runTutor,
+} from '../server/tutor.mjs';
 
 test('recovers LaTeX control chars and broken JSON without duplicate turns', async (t) => {
   assert.equal(
@@ -259,4 +264,30 @@ test('records answered questions in the attempt ledger', async (t) => {
   assert.equal(project.snapshot().attempts.length, 2);
   project.deleteExchange(session.id, attempts[1].messageId);
   assert.equal(project.attempts().length, 1);
+});
+
+test('cold-use states rise only on unaided fresh answers', () => {
+  const att = (o = {}) => ({
+    nodeId: 'n1',
+    verdict: 'correct',
+    hintRung: 0,
+    fresh: true,
+    demand: 'recall',
+    at: '2026-01-01T00:00:00.000Z',
+    ...o,
+  });
+  assert.equal(nodeMastery('n1', []).state, 'taught');
+  assert.equal(nodeMastery('n1', [att({ verdict: 'wrong' })]).state, 'taught');
+  assert.equal(nodeMastery('n1', [att({ hintRung: 1 })]).state, 'taught');
+  assert.equal(nodeMastery('n1', [att({ fresh: false })]).state, 'taught');
+  assert.equal(nodeMastery('n1', [att()]).state, 'cold');
+  assert.equal(
+    nodeMastery('n1', [att(), att({ demand: 'discrimination' })]).state,
+    'discriminated',
+  );
+  assert.equal(
+    nodeMastery('n1', [att({ demand: 'composition' })]).state,
+    'composed',
+  );
+  assert.equal(nodeMastery('other', [att()]).state, 'taught');
 });
