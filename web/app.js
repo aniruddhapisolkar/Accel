@@ -34,6 +34,7 @@ import {
   renderLesson,
   requestHint,
   renderPlanPanel,
+  startLessonSession,
   startTopic,
   turn,
 } from './lesson.js';
@@ -54,6 +55,7 @@ import {
   lessons,
   masteryLabel,
   nodeMastery,
+  practiceQueue,
   purl,
   restoreDraft,
   root,
@@ -337,7 +339,16 @@ function homeDock() {
           { style: 'pick-nodes', i: 'dumbbell' },
         )
       : '';
-  return `<div class="home-dock"><div class="dock-inner">${sourceChips()}${dockSetup() ? `<div class="dock-actions">${dockSetup()}</div>` : ''}<form id="home-form" class="opening-composer" data-drop-composer><textarea name="topic" aria-label="${practice ? 'What do you want to practice?' : 'What do you want to learn?'}" placeholder="${practice ? 'What do you want to practice?' : 'What do you want to learn?'}" rows="1">${e(state.homeDraft)}</textarea>${ib('paperclip', 'choose-materials', 'Attach files', {}, 'composer-attach')}<button type="submit" class="send-square" aria-label="Start session" ${!state.homeDraft.trim() && !state.practiceNodes.length ? 'disabled' : ''}>${icon('enter')}</button></form><div class="dock-stats">${modeSwitch(state.homeMode)}${pick}<span class="spacer"></span>${webSearchToggle()}${modelPill()}</div></div></div>`;
+  const practiceTen =
+    practice && state.project?.graph.nodes.length
+      ? button('Practice 10', 'practice-ten', {
+          style: 'pick-nodes',
+          i: 'dumbbell',
+          title:
+            'About ten minutes: a short mixed set picked automatically from what is due, weak, or load-bearing',
+        })
+      : '';
+  return `<div class="home-dock"><div class="dock-inner">${sourceChips()}${dockSetup() ? `<div class="dock-actions">${dockSetup()}</div>` : ''}<form id="home-form" class="opening-composer" data-drop-composer><textarea name="topic" aria-label="${practice ? 'What do you want to practice?' : 'What do you want to learn?'}" placeholder="${practice ? 'What do you want to practice?' : 'What do you want to learn?'}" rows="1">${e(state.homeDraft)}</textarea>${ib('paperclip', 'choose-materials', 'Attach files', {}, 'composer-attach')}<button type="submit" class="send-square" aria-label="Start session" ${!state.homeDraft.trim() && !state.practiceNodes.length ? 'disabled' : ''}>${icon('enter')}</button></form><div class="dock-stats">${modeSwitch(state.homeMode)}${pick}${practiceTen}<span class="spacer"></span>${webSearchToggle()}${modelPill()}</div></div></div>`;
 }
 
 const emptyGraphProject = { curriculum: [], graph: { nodes: [], edges: [] } };
@@ -1047,6 +1058,32 @@ document.addEventListener('click', async (event) => {
           render();
         }
         break;
+      case 'practice-ten': {
+        const queue = practiceQueue();
+        if (!queue.length) {
+          toast('Learn a concept first, then Practice 10 will pick a short set for you.');
+          break;
+        }
+        const picked = queue.map((q) => q.node);
+        const lessonId =
+          picked.find(
+            (n) => n.lessonId && lessons().some((l) => l.id === n.lessonId),
+          )?.lessonId ||
+          lessons().find((l) => state.project.progress[l.id] !== 'complete')
+            ?.id ||
+          lessons()[0]?.id;
+        if (!lessonId) {
+          toast('Create a lesson first, then Practice 10 will pick a short set for you.');
+          break;
+        }
+        await startLessonSession(
+          lessonId,
+          'practice',
+          `Practice these ideas in a mixed session, weakest first, each in a fresh kind of situation. Do not announce which idea each problem targets.\n${picked.map((n) => `- ${n.title}: ${n.statement}`).join('\n')}`,
+          [...state.selectedMaterials],
+        );
+        break;
+      }
       case 'hint-request':
         await requestHint();
         break;

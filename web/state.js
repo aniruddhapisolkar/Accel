@@ -238,6 +238,87 @@ export function nodeMastery(nodeId, attempts = state.project?.attempts || []) {
   };
 }
 
+export function practiceQueue(
+  project = state.project,
+  limit = 6,
+  now = Date.now(),
+) {
+  const nodes = project?.graph?.nodes || [];
+  if (!nodes.length) return [];
+  const attempts = project.attempts || [];
+  const dependents = new Map();
+  for (const edge of project.graph.edges || [])
+    dependents.set(edge.from, (dependents.get(edge.from) || 0) + 1);
+  const day = 86400000;
+  const scored = nodes.map((node) => {
+    const mine = attempts.filter((a) => a.nodeId === node.id);
+    const mastery = nodeMastery(node.id, attempts);
+    const last = mine.at(-1);
+    let score = [50, 20, 10, 5][mastery.level] ?? 50;
+    const reasons = [];
+    if (mastery.level === 0) reasons.push('not known cold yet');
+    if (mastery.lastColdAt) {
+      const days = Math.floor((now - Date.parse(mastery.lastColdAt)) / day);
+      if (days >= 14) {
+        score += 30;
+        reasons.push('due for a cold recheck');
+      } else if (days >= 7) {
+        score += 18;
+        reasons.push('due for a cold recheck');
+      } else if (days >= 3) {
+        score += 8;
+        reasons.push('recently used cold');
+      }
+    }
+    if (last && (last.verdict === 'wrong' || last.verdict === 'partial')) {
+      score += 25;
+      reasons.push('last try was not right yet');
+    }
+    const structural = mine.filter(
+      (a) => a.breakType === 'structural' && a.verdict !== 'correct',
+    ).length;
+    if (structural) {
+      score += Math.min(20, structural * 10);
+      reasons.push('a wrong belief showed up here');
+    }
+    if (
+      mine.some(
+        (a) =>
+          a.confidence !== null &&
+          a.confidence !== undefined &&
+          a.confidence >= 80 &&
+          a.verdict !== 'correct',
+      )
+    ) {
+      score += 15;
+      reasons.push('was sure but wrong here');
+    }
+    const deps = dependents.get(node.id) || 0;
+    if (deps >= 3) {
+      score += 10;
+      reasons.push('many ideas depend on it');
+    } else if (deps >= 1) {
+      score += 4;
+      reasons.push('ideas depend on it');
+    }
+    if (!mine.length) reasons.push('not practised cold yet');
+    return {
+      node,
+      score,
+      reasons,
+      lastAttemptAt: mastery.lastAttemptAt,
+    };
+  });
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const at = a.lastAttemptAt || '';
+    const bt = b.lastAttemptAt || '';
+    if (at !== bt) return at < bt ? -1 : 1;
+    return a.node.title.localeCompare(b.node.title);
+  });
+  return scored.slice(0, Math.max(1, limit));
+}
+
 export function safeSourceURL(value) {
   try {
     const url = new URL(value);

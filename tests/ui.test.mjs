@@ -422,6 +422,18 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
   // Start directly from the Knowledge map home dock in Practice mode.
   click('[data-action="home"]');
   click('[data-action="home-mode"][data-mode="practice"]');
+  assert.ok(
+    $('[data-action="practice-ten"]'),
+    'Practice 10 button on the home dock',
+  );
+  click('[data-action="practice-ten"]');
+  await wait(
+    () =>
+      $('.window-title')?.textContent === 'Span' && $('.question-dock'),
+    'Practice 10 session started without manual picking',
+  );
+  click('[data-action="home"]');
+  click('[data-action="home-mode"][data-mode="practice"]');
   fill('#home-form textarea', 'Composition of maps');
   submit('#home-form');
   await wait(() => $('#modal-form select[name="module"]'), 'topic module dialog');
