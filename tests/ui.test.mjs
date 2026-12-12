@@ -432,6 +432,52 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
       $('.window-title')?.textContent === 'Span' && $('.question-dock'),
     'Practice 10 session started without manual picking',
   );
+
+  // Attach-files opens a checklist popover above the paperclip, not a modal.
+  click('[data-action="choose-materials"]');
+  assert.ok(
+    $('.attach-control .sources-popover'),
+    'sources popover anchored to the attach button',
+  );
+  assert.ok(!$('#dialog').hasAttribute('open'), 'no modal dialog for sources');
+  assert.ok(
+    $('.sources-popover').textContent.includes('No source files'),
+    'empty popover message',
+  );
+  assert.equal(
+    $('.attach-control [data-action="choose-materials"]').getAttribute(
+      'aria-expanded',
+    ),
+    'true',
+  );
+  click('[data-action="choose-materials"]');
+  assert.equal($('.sources-popover'), null, 'second click closes the popover');
+  click('[data-action="choose-materials"]');
+  click('.sources-popover [data-action="upload-material"]');
+  const fileInput = $('#material-file');
+  Object.defineProperty(fileInput, 'files', {
+    value: [
+      new w.File(['hello'], 'notes.txt', { type: 'text/plain' }),
+    ],
+    configurable: true,
+  });
+  fileInput.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await wait(
+    () => $('.sources-popover input[name=source]')?.checked,
+    'uploaded file attached in the popover',
+  );
+  assert.ok(
+    $('.source-chip')?.textContent.includes('notes.txt'),
+    'attached file shows as a chip',
+  );
+  const sourceBox = $('.sources-popover input[name=source]');
+  sourceBox.checked = false;
+  sourceBox.dispatchEvent(new w.Event('change', { bubbles: true }));
+  assert.ok($('.sources-popover'), 'popover stays open after unticking');
+  assert.equal($('.source-chip'), null, 'unticked file chip is removed');
+  click('#lesson-message');
+  assert.equal($('.sources-popover'), null, 'outside click closes the popover');
+
   click('[data-action="home"]');
   click('[data-action="home-mode"][data-mode="practice"]');
   fill('#home-form textarea', 'Composition of maps');

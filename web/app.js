@@ -1,5 +1,6 @@
 import { api, applyProject, loadConnections, loadProjects, refreshProject } from './api.js';
 import {
+  attachControl,
   curriculumCopy,
   dockSetup,
   modelPill,
@@ -10,7 +11,6 @@ import {
 } from './components.js';
 import { plan, renderCurriculum, renderMaterials } from './curriculum.js';
 import {
-  chooseMaterials,
   choosePracticeNodes,
   closeDialog,
   confirmDialog,
@@ -118,6 +118,7 @@ function go(view) {
   state.view = view;
   state.session = null;
   state.planVisible = false;
+  state.sourcesOpen = false;
   if (view === 'curriculum' && state.curriculumTab === 'plan' && !state.plannerDraft) {
     state.plannerDraft = restoreDraft('planner');
   }
@@ -155,6 +156,7 @@ async function openProject(
   state.sidebarQuery = '';
   state.plannerDraft = restoreDraft('planner');
   state.selectedMaterials = [];
+  state.sourcesOpen = false;
   state.practiceNodes = [];
   state.folded.clear();
   state.graph = {
@@ -203,6 +205,7 @@ async function selectLesson(id, mode = null) {
   state.confidence = 50;
   state.planVisible = false;
   state.selectedMaterials = [];
+  state.sourcesOpen = false;
   const l = selectedLesson();
   if (!l) {
     go('graph');
@@ -357,7 +360,7 @@ function homeDock() {
             'About ten minutes: a short mixed set picked automatically from what is due, weak, or load-bearing',
         })
       : '';
-  return `<div class="home-dock"><div class="dock-inner">${sourceChips()}${dockSetup() ? `<div class="dock-actions">${dockSetup()}</div>` : ''}<form id="home-form" class="opening-composer" data-drop-composer><textarea name="topic" aria-label="${practice ? 'What do you want to practice?' : 'What do you want to learn?'}" placeholder="${practice ? 'What do you want to practice?' : 'What do you want to learn?'}" rows="1">${e(state.homeDraft)}</textarea>${ib('paperclip', 'choose-materials', 'Attach files', {}, 'composer-attach')}<button type="submit" class="send-square" aria-label="Start session" ${!state.homeDraft.trim() && !state.practiceNodes.length ? 'disabled' : ''}>${icon('enter')}</button></form><div class="dock-stats">${modeSwitch(state.homeMode)}${pick}${practiceTen}${bringProblem}<span class="spacer"></span>${webSearchToggle()}${modelPill()}</div></div></div>`;
+  return `<div class="home-dock"><div class="dock-inner">${sourceChips()}${dockSetup() ? `<div class="dock-actions">${dockSetup()}</div>` : ''}<form id="home-form" class="opening-composer" data-drop-composer><textarea name="topic" aria-label="${practice ? 'What do you want to practice?' : 'What do you want to learn?'}" placeholder="${practice ? 'What do you want to practice?' : 'What do you want to learn?'}" rows="1">${e(state.homeDraft)}</textarea>${attachControl()}<button type="submit" class="send-square" aria-label="Start session" ${!state.homeDraft.trim() && !state.practiceNodes.length ? 'disabled' : ''}>${icon('enter')}</button></form><div class="dock-stats">${modeSwitch(state.homeMode)}${pick}${practiceTen}${bringProblem}<span class="spacer"></span>${webSearchToggle()}${modelPill()}</div></div></div>`;
 }
 
 const emptyGraphProject = { curriculum: [], graph: { nodes: [], edges: [] } };
@@ -543,6 +546,8 @@ async function uploadFiles(files, attach = false) {
   }
   closeDialog();
   render();
+  if (state.sourcesOpen)
+    $('.sources-popover input[name=source]')?.focus();
   toast('Source files added.');
 }
 
@@ -631,6 +636,14 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     if ($('.model-popover')) {
       $$('.model-popover').forEach((p) => p.remove());
+      return;
+    }
+    if (state.sourcesOpen) {
+      state.sourcesOpen = false;
+      $$('.sources-popover').forEach((p) => p.remove());
+      const attach = $('.attach-control [data-action="choose-materials"]');
+      attach?.setAttribute('aria-expanded', 'false');
+      attach?.focus();
       return;
     }
     if (state.planVisible) {
@@ -733,6 +746,16 @@ document.addEventListener('keydown', (event) => {
 
 document.addEventListener('change', async (event) => {
   try {
+    if (event.target.name === 'source') {
+      const id = event.target.value;
+      state.selectedMaterials = event.target.checked
+        ? [...new Set([...state.selectedMaterials, id])]
+        : state.selectedMaterials.filter((v) => v !== id);
+      render();
+      $$('.sources-popover input[name=source]')
+        .find((el) => el.value === id)
+        ?.focus();
+    }
     if (
       event.target.name === 'choice' &&
       event.target.closest('#lesson-form')
@@ -818,6 +841,19 @@ document.addEventListener('drop', (event) => {
 document.addEventListener('click', async (event) => {
   if (!event.target.closest('.model-control'))
     $$('.model-popover').forEach((p) => p.remove());
+  if (
+    state.sourcesOpen &&
+    !event.target.closest('.attach-control') &&
+    !event.target.closest('[data-action="choose-materials"]') &&
+    !event.target.closest('#material-file')
+  ) {
+    state.sourcesOpen = false;
+    $$('.sources-popover').forEach((p) => p.remove());
+    $('.attach-control [data-action="choose-materials"]')?.setAttribute(
+      'aria-expanded',
+      'false',
+    );
+  }
   if (
     state.planVisible &&
     !event.target.closest('.session-plan') &&
@@ -1194,16 +1230,21 @@ document.addEventListener('click', async (event) => {
         toast('Folder path copied.');
         break;
       case 'choose-materials':
-        chooseMaterials();
+        if (!state.project) {
+          projectDialog();
+          break;
+        }
+        state.sourcesOpen = !state.sourcesOpen;
+        render();
+        if (state.sourcesOpen)
+          $('.sources-popover input[name=source], .sources-popover [data-action="upload-material"]')?.focus();
         break;
       case 'clear-sources':
         state.selectedMaterials = [];
         render();
         break;
       case 'upload-material':
-        state.attachUpload =
-          dialog.open &&
-          $('#dialog-title', dialog)?.textContent === 'Session sources';
+        state.attachUpload = state.sourcesOpen;
         $('#material-file').click();
         break;
       case 'delete-material': {

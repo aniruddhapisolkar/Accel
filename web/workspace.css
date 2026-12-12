@@ -631,6 +631,68 @@ body,
   width: 17px;
   height: 17px;
 }
+.composer-attach.open {
+  color: var(--text);
+  background: var(--accent-light);
+}
+.attach-control {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.sources-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  z-index: 30;
+  width: min(330px, calc(100vw - 36px));
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  padding: 10px 12px 8px;
+  text-align: left;
+}
+.sources-popover-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 2px;
+}
+.sources-hint {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.35;
+  text-align: right;
+}
+.sources-hint .icon {
+  width: 12px;
+  height: 12px;
+  margin-top: 1px;
+}
+.sources-list {
+  max-height: min(210px, 34dvh);
+  overflow-y: auto;
+}
+.sources-popover .check {
+  padding: 7px 2px;
+}
+.sources-empty {
+  padding: 10px 2px;
+}
+.sources-popover-foot {
+  border-top: 1px solid var(--border);
+  margin-top: 6px;
+  padding-top: 4px;
+}
+.sources-popover-foot .button {
+  width: 100%;
+  justify-content: flex-start;
+}
 .send-square {
   width: 40px;
   height: 40px;

@@ -21,13 +21,11 @@ import {
   icon,
   lessons,
   middleEllipsis,
-  nativeDocuments,
   purl,
   selectedLesson,
   sizeLabel,
   state,
   toast,
-  activeModel,
 } from './state.js';
 
 export function closeDialog() {
@@ -672,34 +670,6 @@ export function choosePracticeNodes() {
   $('#apply-practice-nodes', dialog).onclick = () => {
     state.practiceNodes = $$('input[name=practice-node]:checked', dialog).map(
       (el) => el.value,
-    );
-    closeDialog();
-    handlers.render();
-  };
-}
-
-export function chooseMaterials() {
-  const p = state.project;
-  if (!p) {
-    projectDialog();
-    return;
-  }
-  const model = activeModel();
-  const hint = model
-    ? `<p class="source-hint">${icon('info')} ${
-        nativeDocuments(model)
-          ? 'This model receives PDFs and images directly.'
-          : 'This model receives images directly and PDFs as extracted text.'
-      }</p>`
-    : '';
-  showDialog(
-    'Session sources',
-    `<p class="small muted">Select files the tutor should receive with your messages. Only selected files are sent to your AI provider.</p>${hint}${p.materials.length ? p.materials.map((m) => `<label class="check"><input type="checkbox" name="source" value="${e(m.id)}" ${state.selectedMaterials.includes(m.id) ? 'checked' : ''}><span><strong>${e(m.name)}</strong><small>${e(sizeLabel(m.size))}</small></span></label>`).join('') : '<p class="muted">No source files in this project yet.</p>'}`,
-    `${button('Add files', 'upload-material', { style: 'ghost', i: 'plus' })}<button type="button" class="button primary" id="apply-sources">Done</button>`,
-  );
-  $('#apply-sources', dialog).onclick = () => {
-    state.selectedMaterials = $$('input[name=source]:checked', dialog).map(
-      (x) => x.value,
     );
     closeDialog();
     handlers.render();
