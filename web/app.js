@@ -44,7 +44,6 @@ import { markdown } from './markdown.js';
 import {
   $,
   $$,
-  activeModel,
   brand,
   button,
   dateLabel,
@@ -556,7 +555,6 @@ async function uploadFiles(files, attach = false) {
 handlers.render = render;
 handlers.go = go;
 handlers.openProject = openProject;
-handlers.selectLesson = selectLesson;
 handlers.scrollMessages = scrollMessages;
 handlers.hashLocation = hashLocation;
 

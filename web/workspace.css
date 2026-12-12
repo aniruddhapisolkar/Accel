@@ -894,20 +894,6 @@ body,
 .source-link:hover {
   color: var(--text);
 }
-.source-hint {
-  display: flex;
-  gap: 6px;
-  align-items: flex-start;
-  margin: 0 0 10px;
-  color: var(--muted);
-  font: 400 11.5px/1.5 var(--font-ui);
-}
-.source-hint .icon {
-  width: 13px;
-  height: 13px;
-  flex: none;
-  margin-top: 2px;
-}
 .model-control {
   position: relative;
   display: flex;

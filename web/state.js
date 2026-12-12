@@ -14,7 +14,7 @@ export const e = (value) =>
       ],
   );
 
-export const icons = {
+const icons = {
   book: '<path d="M12 6c-3-2-6-2-9-1v13c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1v13"/>',
   folder: '<path d="M3 7V5a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v11H3Z"/>',
   folderPlus:
@@ -64,7 +64,7 @@ export const icons = {
 export const icon = (name) =>
   `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${icons[name] || icons.book}</svg>`;
 
-export const attrs = (map = {}) =>
+const attrs = (map = {}) =>
   Object.entries(map)
     .map(([k, v]) => ` ${k}="${e(v)}"`)
     .join('');
@@ -201,7 +201,7 @@ export const dateLabel = (date, includeYear = true) => {
   }
 };
 
-export const statusLabel = (status) =>
+const statusLabel = (status) =>
   status === 'complete'
     ? 'Complete'
     : status === 'started'
@@ -406,8 +406,6 @@ export const handlers = {
   render: () => {},
   go: () => {},
   openProject: async () => {},
-  selectLesson: async () => {},
-  startLessonSession: async () => {},
   scrollMessages: () => {},
   hashLocation: () => {},
 };

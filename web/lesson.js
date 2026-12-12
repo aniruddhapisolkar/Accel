@@ -45,7 +45,7 @@ export function activeQuestion() {
   return message?.role === 'assistant' ? message.question : null;
 }
 
-export function trailingHints() {
+function trailingHints() {
   let count = 0;
   const messages = state.session?.messages || [];
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -65,7 +65,7 @@ export function renderPlanPanel() {
   return `<aside class="session-plan"><div class="between"><span class="caps truncate">${e(module.title)}</span>${ib('close', 'toggle-plan', 'Close lessons')}</div><div class="plan-nodes">${module.lessons.map((l) => `<button class="plan-node ${l.id === lesson.id ? 'active' : ''}" data-action="lesson" data-id="${e(l.id)}" data-mode="${state.mode}">${statusDot(state.project.progress[l.id])}<span class="grow truncate">${e(l.title)}</span></button>`).join('')}</div></aside>`;
 }
 
-export function answerDock(working) {
+function answerDock(working) {
   const question = activeQuestion();
   const footer = `<div class="dock-stats"><span class="spacer"></span>${webSearchToggle()}${modelPill()}</div>`;
   if (!question)

@@ -18,7 +18,7 @@ const PROVIDERS = {
   },
   custom: { name: 'OpenAI-compatible', url: 'http://localhost:11434/v1' },
 };
-export const providerNames = Object.fromEntries(
+const providerNames = Object.fromEntries(
   Object.entries(PROVIDERS).map(([key, p]) => [key, p.name]),
 );
 
@@ -65,7 +65,7 @@ export function normalizeConnection(input, previous = null, needModel = true) {
     model,
   };
 }
-export function publicConnection(c) {
+function publicConnection(c) {
   const { apiKey, ...safe } = c;
   return { ...safe, hasKey: Boolean(apiKey) };
 }

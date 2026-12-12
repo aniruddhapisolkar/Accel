@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-export const VERSION = 1;
+const VERSION = 1;
 // Anchor portable data to the installed application, not the caller's cwd.
 export const DEFAULT_DATA_ROOT = fileURLToPath(
   new URL('../data/', import.meta.url),
@@ -49,7 +49,7 @@ function read(file, fallback) {
     throw new AppError(`Could not read ${path.basename(file)}.`, 500);
   }
 }
-export function writeJSON(file, value, mode = 0o600) {
+function writeJSON(file, value, mode = 0o600) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.${uid()}.tmp`;
   let fd;
@@ -610,7 +610,7 @@ export const ATTEMPT_BREAKS = [
   'structural',
 ];
 export const ATTEMPT_DEMANDS = ['recall', 'discrimination', 'composition'];
-export const MAX_ATTEMPTS = 2000;
+const MAX_ATTEMPTS = 2000;
 function validateAttempts(value) {
   if (!Array.isArray(value) || value.length > MAX_ATTEMPTS)
     throw new AppError('Invalid attempt history.');

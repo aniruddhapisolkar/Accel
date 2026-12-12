@@ -242,7 +242,7 @@ function looksLikeBrokenJSON(raw) {
   );
 }
 
-export function extractPartialReply(raw, streaming = false) {
+function extractPartialReply(raw, streaming = false) {
   const match = /"reply"\s*:\s*"/.exec(String(raw || ''));
   if (!match) return null;
   let i = match.index + match[0].length;
@@ -1046,7 +1046,7 @@ const HINT_RUNGS = [
   'R4 the move outlined: outline the first move, leaving the learner to fill in the execution',
   'R5 the worked step: work the step itself, surrendering everything except what the learner must conclude',
 ];
-export function hintRungFor(messages) {
+function hintRungFor(messages) {
   let prior = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];

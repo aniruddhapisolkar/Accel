@@ -42,7 +42,7 @@ export function sourceChips() {
     )}<button type="button" class="source-link" data-action="choose-materials">Change</button><button type="button" class="source-link" data-action="clear-sources">Clear</button></div>`;
 }
 
-export function sourcesPopover() {
+function sourcesPopover() {
   const p = state.project;
   if (!p) return '';
   const model = activeModel();
@@ -74,7 +74,7 @@ export function webSearchToggle() {
   return `<button type="button" class="web-search-toggle ${state.webSearch ? 'active' : ''}" data-action="toggle-web-search" aria-pressed="${state.webSearch}" title="Optional web search. Only model-generated search queries go to Exa or Purili; results go to your model. No search key needed." ${state.busy ? 'disabled' : ''}>${icon('globe')} Web search</button>`;
 }
 
-export function webSearchSources(search) {
+function webSearchSources(search) {
   if (!search) return '';
   if (search.status !== 'ok')
     return `<div class="web-search-note">${icon('globe')} ${search.status === 'no-results' ? 'Web search found no results.' : 'Web search temporarily unavailable.'} No web verification.</div>`;
@@ -89,7 +89,7 @@ export function webSearchSources(search) {
     .join('')}</ol></details>`;
 }
 
-export function sourceReceipts(message) {
+function sourceReceipts(message) {
   const items = Array.isArray(message.citations) ? message.citations : [];
   if (!items.length) return '';
   return `<details class="source-receipts"><summary>${icon('file')} Sources from your files (${items.length})</summary><ol>${items
@@ -122,7 +122,7 @@ export function curriculumCopy() {
   return structuredClone(state.project.curriculum);
 }
 
-export function proposalDiffMap(proposal, current) {
+function proposalDiffMap(proposal, current) {
   const flatten = (modules) =>
     new Map(
       modules.flatMap((m) => [

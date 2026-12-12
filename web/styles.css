@@ -233,11 +233,6 @@ small,
   cursor: default;
   pointer-events: none;
 }
-.stack {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
 .row {
   display: flex;
   align-items: center;
@@ -349,11 +344,6 @@ select {
   color: var(--muted);
   margin-top: 2px;
 }
-.fieldset {
-  border: 0;
-  padding: 0;
-  margin: 0;
-}
 .error {
   padding: 10px 12px;
   background: var(--error-surface);
@@ -371,11 +361,6 @@ select {
   border-radius: 8px;
   color: var(--muted);
   font-size: 13px;
-}
-.divider {
-  height: 1px;
-  background: var(--border);
-  margin: 16px 0;
 }
 .empty {
   display: flex;
@@ -1136,10 +1121,6 @@ select {
 }
 .graph-arrow {
   fill: var(--muted);
-}
-.graph-page.wide {
-  max-width: none;
-  padding-top: 16px;
 }
 .graph-detail {
   position: absolute;
