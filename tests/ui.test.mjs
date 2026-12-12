@@ -49,6 +49,17 @@ test('curriculum topic controls stay hidden until their row is hovered or focuse
   );
 });
 
+test('pages in the main panel are centered instead of anchored left', () => {
+  const css = fs.readFileSync(
+    new URL('../web/workspace.css', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    css,
+    /\.main-panel > \.page \{[^}]*margin-inline: auto;/s,
+  );
+});
+
 // Exercise the real browser module against the real local API in a DOM.
 test('browser workflow: simplified navigation, curriculum + AI planner, lesson controls, map, and settings data', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-ui-'));

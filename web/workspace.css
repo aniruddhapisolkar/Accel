@@ -1548,7 +1548,7 @@ body,
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  margin: 0;
+  margin-inline: auto;
   padding: 20px 24px 56px;
 }
 .main-panel > .page.narrow {
