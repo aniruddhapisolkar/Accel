@@ -39,9 +39,18 @@ export function showDialog(title, body, footer = '', wide = false) {
 }
 
 export function showSettings(section, body) {
-  dialog.className = 'settings-dialog';
-  dialog.innerHTML = `<div class="settings-heading"><h2 id="dialog-title">Settings</h2>${ib('close', 'close-dialog', 'Close settings')}</div><div class="settings-layout"><nav class="settings-rail" aria-label="Settings sections"><button class="settings-nav ${section === 'providers' ? 'active' : ''}" data-action="models">${icon('key')} Providers</button>${state.project ? `<button class="settings-nav ${section === 'data' ? 'active' : ''}" data-action="settings-data">${icon('data')} Data &amp; export</button>` : ''}</nav><section class="settings-content">${body}</section></div>`;
-  if (!dialog.open) dialog.showModal();
+  state.settingsSection = section;
+  state.settingsBody = body;
+  state.view = 'settings';
+  state.session = null;
+  closeDialog();
+  handlers.hashLocation();
+  handlers.render();
+}
+
+export function settingsPage() {
+  const section = state.settingsSection;
+  return `<main class="page"><div class="settings-layout"><nav class="settings-rail" aria-label="Settings sections"><button class="settings-nav ${section === 'providers' ? 'active' : ''}" data-action="models">${icon('key')} Providers</button>${state.project ? `<button class="settings-nav ${section === 'data' ? 'active' : ''}" data-action="settings-data">${icon('data')} Data &amp; export</button>` : ''}</nav><section class="settings-content">${state.settingsBody || providersBody()}</section></div></main>`;
 }
 
 export function formDialog(
@@ -281,7 +290,7 @@ export function modelSetup(existing = null) {
     'providers',
     `<h3 class="settings-section-title">Providers</h3><div class="settings-section-label">${existing ? 'Edit provider' : 'Add a provider'}</div><form id="connection-form"><label class="field">Provider<select name="provider" id="provider-select" ${existing ? 'disabled' : ''}>${options}</select></label><div id="custom-fields" class="${provider === 'custom' ? '' : 'hidden'}">${field('API base URL', 'baseUrl', existing?.baseUrl || 'http://localhost:11434/v1', 'http://localhost:11434/v1')}<div class="provider-presets" style="margin-top:-9px;margin-bottom:15px"><button type="button" data-preset="http://localhost:11434/v1">Ollama</button><button type="button" data-preset="http://localhost:1234/v1">LM Studio</button><button type="button" data-preset="http://localhost:8080/v1">llama.cpp</button><button type="button" data-preset="http://localhost:8000/v1">oMLX</button></div></div><label class="field"><span id="key-label">API key${provider === 'custom' ? ' (optional)' : ''}</span><input class="input" type="password" name="apiKey" autocomplete="off" placeholder="${existing?.hasKey ? 'Leave blank to keep existing key' : 'Paste your API key'}"><span class="hint" id="key-hint">${keyHint(provider)}</span></label><label class="field">Model<div class="row"><input class="input grow" name="model" list="model-options" value="${e(existing?.model || '')}" placeholder="Choose or type model ID" required><button class="button" type="button" id="discover-models">Find models</button></div><datalist id="model-options"></datalist><span id="discovery-hint" class="hint">Use Find models to list available models, or enter an ID manually.</span></label><label class="field">Connection name (optional)<input class="input" name="label" value="${e(existing?.label || '')}" placeholder="e.g. Local Ollama"></label><div id="connect-error" class="error hidden"></div><div class="row" style="justify-content:flex-end"><button type="button" class="button ghost" id="back-models">Back</button><button type="submit" class="button primary">${icon('check')} Test &amp; connect</button></div><p class="small muted" style="margin:9px 0 0;text-align:right">Tests with a tiny model request (your provider's normal billing applies).</p></form>`,
   );
-  const form = $('#connection-form', dialog);
+  const form = $('#connection-form');
   const data = () => {
     const d = Object.fromEntries(new FormData(form));
     d.provider = existing?.provider || d.provider;
@@ -292,30 +301,30 @@ export function modelSetup(existing = null) {
     if (d.provider !== 'custom') delete d.baseUrl;
     return d;
   };
-  $('#provider-select', dialog).addEventListener('change', (event) => {
+  $('#provider-select').addEventListener('change', (event) => {
     const custom = event.target.value === 'custom';
-    $('#custom-fields', dialog).classList.toggle('hidden', !custom);
-    $('#key-label', dialog).textContent =
+    $('#custom-fields').classList.toggle('hidden', !custom);
+    $('#key-label').textContent =
       `API key${custom ? ' (optional)' : ''}`;
-    $('#key-hint', dialog).textContent = keyHint(event.target.value);
+    $('#key-hint').textContent = keyHint(event.target.value);
     form.elements.model.value = '';
-    $('#model-options', dialog).innerHTML = '';
-    $('#discovered-models', dialog)?.remove();
-    $('#discovery-hint', dialog).textContent =
+    $('#model-options').innerHTML = '';
+    $('#discovered-models')?.remove();
+    $('#discovery-hint').textContent =
       'Use Find models to list available models, or enter an ID manually.';
   });
-  $$('[data-preset]', dialog).forEach(
+  $$('[data-preset]').forEach(
     (b) =>
       (b.onclick = () => {
         form.elements.baseUrl.value = b.dataset.preset;
       }),
   );
-  const error = $('#connect-error', dialog);
+  const error = $('#connect-error');
   const showError = (err) => {
     error.textContent = errorMessage(err);
     error.classList.remove('hidden');
   };
-  $('#discover-models', dialog).onclick = async (event) => {
+  $('#discover-models').onclick = async (event) => {
     const btn = event.currentTarget;
     btn.disabled = true;
     btn.textContent = 'Finding…';
@@ -325,13 +334,13 @@ export function modelSetup(existing = null) {
         method: 'POST',
         data: data(),
       });
-      $('#model-options', dialog).innerHTML = models
+      $('#model-options').innerHTML = models
         .map((m) => `<option value="${e(m.id)}">${e(m.name)}</option>`)
         .join('');
-      $('#discovered-models', dialog)?.remove();
+      $('#discovered-models')?.remove();
       if (!form.elements.model.value && models.length === 1)
         form.elements.model.value = models[0].id;
-      const hint = $('#discovery-hint', dialog);
+      const hint = $('#discovery-hint');
       hint.textContent = models.length
         ? `${models.length} ${models.length === 1 ? 'model' : 'models'} found. Select one below, or enter an ID.`
         : 'No models listed. You can enter the model ID manually.';
@@ -356,7 +365,7 @@ export function modelSetup(existing = null) {
       }
     } catch (err) {
       showError(err);
-      $('#discovery-hint', dialog).textContent =
+      $('#discovery-hint').textContent =
         'If model discovery is not supported, type the model ID manually.';
     } finally {
       btn.disabled = false;
@@ -372,8 +381,7 @@ export function modelSetup(existing = null) {
     try {
       await api('/api/connections', { method: 'POST', data: data() });
       await loadConnections();
-      closeDialog();
-      handlers.render();
+      modelDialog();
       toast('Model connected. You’re ready to learn.');
     } catch (err) {
       showError(err);
@@ -382,14 +390,15 @@ export function modelSetup(existing = null) {
       btn.innerHTML = `${icon('check')} Test & connect`;
     }
   });
-  $('#back-models', dialog).onclick = () => modelDialog();
+  $('#back-models').onclick = () => modelDialog();
+}
+
+function providersBody() {
+  return `<h3 class="settings-section-title">Providers</h3>${state.connections.connections.map((c) => `<div class="settings-provider-row"><div class="grow"><div class="provider-name">${e(c.label)}</div><div class="small muted truncate">${e(c.model)}</div></div>${c.id === state.connections.activeConnection ? '<span class="provider-active small"><span class="dot"></span><span>Active</span></span>' : button('Use', 'activate-model', { style: 'minor', data: { 'data-id': c.id } })}${ib('edit', 'edit-model', 'Edit connection', { 'data-id': c.id })}${ib('trash', 'delete-model', 'Remove connection', { 'data-id': c.id }, 'danger')}</div>`).join('')}<button class="settings-add-provider" data-action="add-model">${icon('plus')} Add a provider</button><div class="settings-rule"></div><p class="settings-note">Model keys stay in this installation. They are never included in exported projects.</p>`;
 }
 
 export function modelDialog() {
-  showSettings(
-    'providers',
-    `<h3 class="settings-section-title">Providers</h3>${state.connections.connections.map((c) => `<div class="settings-provider-row"><div class="grow"><div class="provider-name">${e(c.label)}</div><div class="small muted truncate">${e(c.model)}</div></div>${c.id === state.connections.activeConnection ? '<span class="provider-active small"><span class="dot"></span><span>Active</span></span>' : button('Use', 'activate-model', { style: 'minor', data: { 'data-id': c.id } })}${ib('edit', 'edit-model', 'Edit connection', { 'data-id': c.id })}${ib('trash', 'delete-model', 'Remove connection', { 'data-id': c.id }, 'danger')}</div>`).join('')}<button class="settings-add-provider" data-action="add-model">${icon('plus')} Add a provider</button><div class="settings-rule"></div><p class="settings-note">Model keys stay in this installation. They are never included in exported projects.</p>`,
-  );
+  showSettings('providers', providersBody());
 }
 
 export function settingsData(subview = 'main', detailId = null) {
@@ -413,7 +422,7 @@ export function settingsData(subview = 'main', detailId = null) {
           '',
         )}${exporting ? '<p class="notice small">Credentials are never included.</p>' : ''}<div id="form-error" class="error hidden" role="alert"></div><div class="row" style="justify-content:flex-end;margin-top:16px">${button('Cancel', 'settings-data', { style: 'ghost' })}<button type="submit" class="button ${exporting ? 'primary' : 'danger'}">${exporting ? 'Export .learn' : 'Clear selected data'}</button></div></form>`,
     );
-    $('#settings-data-form', dialog).addEventListener(
+    $('#settings-data-form').addEventListener(
       'submit',
       async (event) => {
         event.preventDefault();
@@ -444,7 +453,7 @@ export function settingsData(subview = 'main', detailId = null) {
               link.href = exportUrl;
               link.download = `${state.project.name}.learn`;
               link.hidden = true;
-              dialog.appendChild(link);
+              document.body.appendChild(link);
               link.click();
               link.remove();
             } else {
@@ -510,8 +519,8 @@ export function settingsData(subview = 'main', detailId = null) {
       'data',
       `<div class="between" style="margin-bottom:14px"><h3 class="settings-section-title" style="margin:0">Rename project</h3>${button('Back', 'settings-data', { style: 'ghost minor', i: 'back' })}</div><form id="settings-rename-form">${field('Name', 'name', p.name, '', 'required maxlength="120"')}<div id="form-error" class="error hidden" role="alert"></div><div class="row" style="justify-content:flex-end;margin-top:16px">${button('Cancel', 'settings-data', { style: 'ghost' })}<button type="submit" class="button primary">Save</button></div></form>`,
     );
-    $('#settings-rename-form input[name=name]', dialog)?.focus();
-    $('#settings-rename-form', dialog).addEventListener(
+    $('#settings-rename-form input[name=name]')?.focus();
+    $('#settings-rename-form').addEventListener(
       'submit',
       async (event) => {
         event.preventDefault();

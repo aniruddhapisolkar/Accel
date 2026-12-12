@@ -24,6 +24,7 @@ import {
   pasteOutline,
   projectDialog,
   settingsData,
+  settingsPage,
   showDialog,
   showSettings,
 } from './dialogs.js';
@@ -102,16 +103,10 @@ function go(view) {
   }
   if (view === 'overview' || view === 'library') view = 'graph';
   if (view === 'data') {
-    if (!state.project) {
-      projectDialog();
-      return;
-    }
-    state.view = 'graph';
-    render();
-    settingsData();
+    settingsData('main');
     return;
   }
-  if (!state.project && view !== 'graph') {
+  if (!state.project && view !== 'graph' && view !== 'settings') {
     projectDialog();
     return;
   }
@@ -137,6 +132,7 @@ async function openProject(
 ) {
   if (!canNavigate()) return;
   state.project = await api(`/api/projects/${encodeURIComponent(id)}`);
+  if (view === 'data') view = 'settings';
   if (view === 'planner') {
     view = 'curriculum';
     state.curriculumTab = 'plan';
@@ -157,6 +153,7 @@ async function openProject(
   state.plannerDraft = restoreDraft('planner');
   state.selectedMaterials = [];
   state.sourcesOpen = false;
+  state.settingsBody = '';
   state.practiceNodes = [];
   state.folded.clear();
   state.graph = {
@@ -183,12 +180,12 @@ async function openProject(
     await selectLesson(lessonId, state.mode);
     return;
   }
-  if (!['graph', 'curriculum', 'materials'].includes(view)) {
+  if (!['graph', 'curriculum', 'materials', 'settings'].includes(view)) {
     state.view = 'graph';
   }
   hashLocation();
   render();
-  if (view === 'data') settingsData();
+  if (view === 'settings') settingsData('main');
   window.scrollTo(0, 0);
 }
 
@@ -303,7 +300,7 @@ function projectNav() {
 
 function renderSidebar() {
   const p = state.project;
-  return `<aside class="sidebar"><div class="side-top between">${brand()}${ib('panel', 'toggle-sidebar', 'Collapse sidebar')}</div><div class="workspace-picker"><button class="workspace-project" data-action="projects">${icon('folder')}<span class="grow truncate">${e(p?.name || 'Choose project')}</span>${icon('down')}</button><button class="workspace-new" data-action="new-project" title="New project" aria-label="New project">${icon('plus')}<span>New</span></button></div>${p ? `<div class="session-search-row"><div class="session-search-box">${icon('search')}<input id="session-search" aria-label="Search lessons" placeholder="Search lessons…" value="${e(state.sidebarQuery)}">${state.sidebarQuery ? ib('close', 'clear-sidebar-search', 'Clear search') : ''}</div></div>` : ''}<div class="session-list" id="sidebar-rows">${sessionRows()}</div><div class="sidebar-footer">${p ? projectNav() : ''}<button class="project-nav-row sidebar-settings" data-action="models">${icon('settings')}<span class="grow">Settings</span></button></div></aside>`;
+  return `<aside class="sidebar"><div class="side-top between">${brand()}${ib('panel', 'toggle-sidebar', 'Collapse sidebar')}</div><div class="workspace-picker"><button class="workspace-project" data-action="projects">${icon('folder')}<span class="grow truncate">${e(p?.name || 'Choose project')}</span>${icon('down')}</button><button class="workspace-new" data-action="new-project" title="New project" aria-label="New project">${icon('plus')}<span>New</span></button></div>${p ? `<div class="session-search-row"><div class="session-search-box">${icon('search')}<input id="session-search" aria-label="Search lessons" placeholder="Search lessons…" value="${e(state.sidebarQuery)}">${state.sidebarQuery ? ib('close', 'clear-sidebar-search', 'Clear search') : ''}</div></div>` : ''}<div class="session-list" id="sidebar-rows">${sessionRows()}</div><div class="sidebar-footer">${p ? projectNav() : ''}<button class="project-nav-row sidebar-settings ${state.view === 'settings' ? 'active' : ''}" data-action="models" aria-current="${state.view === 'settings' ? 'page' : 'false'}">${icon('settings')}<span class="grow">Settings</span></button></div></aside>`;
 }
 
 function topbar() {
@@ -327,6 +324,7 @@ function topbar() {
   const title = {
     curriculum: 'Curriculum',
     materials: 'Study materials',
+    settings: 'Settings',
   }[state.view];
   return `<header class="topbar">${state.collapsed ? ib('panel', 'toggle-sidebar', 'Open sidebar') : ''}<div class="window-heading grow"><h1 class="window-title truncate" title="${e(title || '')}">${e(title || '')}</h1></div><div class="topbar-controls">${state.view === 'curriculum' ? `<div class="topbar-mode" role="group" aria-label="Curriculum view"><button type="button" class="${state.curriculumTab === 'outline' ? 'active' : ''}" data-action="curriculum-tab" data-tab="outline">${icon('book')} Outline</button><button type="button" class="${state.curriculumTab === 'plan' ? 'active' : ''}" data-action="curriculum-tab" data-tab="plan">${icon('spark')} Plan with AI</button></div>` : ''}<button type="button" class="topbar-back" data-action="home">${icon('back')} Map</button></div></header>`;
 }
@@ -376,7 +374,8 @@ function render() {
   const transcriptScroll = sameView ? $('#messages')?.scrollTop : null;
   const pageScroll = sameView ? $('.main-panel > .page')?.scrollTop : null;
   const sidebarScroll = $('.session-list')?.scrollTop;
-  const home = !state.project || state.view === 'graph';
+  const home =
+    state.view === 'graph' || (!state.project && state.view !== 'settings');
   let content;
   if (home) content = renderHome();
   else
@@ -389,6 +388,9 @@ function render() {
         break;
       case 'materials':
         content = renderMaterials();
+        break;
+      case 'settings':
+        content = settingsPage();
         break;
       default:
         content = renderHome();

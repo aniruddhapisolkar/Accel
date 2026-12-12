@@ -312,6 +312,8 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
 
   click('[data-action="models"]');
   assert.ok($('.settings-rail') && $('.settings-content'));
+  assert.equal($('.window-title')?.textContent, 'Settings');
+  assert.ok(!$('#dialog').hasAttribute('open'), 'settings is a page, not a dialog');
   click('[data-action="add-model"]');
   assert.ok($('#provider-select option[value="opencode"]'));
   assert.ok($('#provider-select option[value="opencode-go"]'));
@@ -328,7 +330,12 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
     'discover model',
   );
   submit('#connection-form');
-  await wait(() => !$('#dialog').open, 'connection saved');
+  await wait(
+    () =>
+      $('.settings-provider-row') &&
+      $('.settings-content')?.textContent.includes('local-test'),
+    'connection saved',
+  );
 
   const spanLink = $$('.lesson-link').find(
     (b) => $('.session-name', b)?.textContent.trim() === 'Span',
@@ -541,8 +548,8 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
   );
   assert.equal($$('[data-action="manage-history"]').length, 0);
 
-  // Close settings, verify scoped toggle-plan, study note creation + Undo after deletion.
-  click('[data-action="close-dialog"]');
+  // Leave settings by navigating like any other page, then study note creation + Undo after deletion.
+  assert.ok(!$('#dialog').hasAttribute('open'), 'settings never opened a dialog');
   click('[data-action="go"][data-view="materials"]');
   await wait(() => $('.window-title')?.textContent === 'Study materials', 'materials page');
   click('[data-action="new-note"]');

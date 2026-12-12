@@ -116,6 +116,8 @@ export const state = {
   plannerDraft: '',
   selectedMaterials: [],
   sourcesOpen: false,
+  settingsSection: 'providers',
+  settingsBody: '',
   graph: {
     query: '',
     lesson: '',

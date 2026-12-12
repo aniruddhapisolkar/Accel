@@ -1425,41 +1425,14 @@ body,
   text-underline-offset: 3px;
 }
 
-/* Split-pane Settings: Providers + Data & export */
-dialog.settings-dialog[open] {
-  display: flex;
-  flex-direction: column;
-  width: 920px;
-  max-width: 90vw;
-  height: min(640px, 88dvh);
-  padding: 0;
-  overflow: hidden;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-}
-.settings-heading {
-  flex: 0 0 56px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--line-subtle);
-}
-.settings-heading h2 {
-  margin: 0;
-  font: 700 20px/1.3 var(--font-ui);
-}
+/* Settings page: Providers + Data & export rail */
 .settings-layout {
-  flex: 1;
-  min-height: 0;
   display: flex;
 }
 .settings-rail {
   flex: 0 0 184px;
-  padding: 8px;
+  padding: 0 8px 8px 0;
   border-right: 1px solid var(--line-subtle);
-  overflow-y: auto;
 }
 .settings-nav {
   display: flex;
@@ -1484,8 +1457,7 @@ dialog.settings-dialog[open] {
 .settings-content {
   flex: 1;
   min-width: 0;
-  overflow: auto;
-  padding: 20px 24px 24px;
+  padding: 2px 0 24px 24px;
 }
 .settings-section-title {
   font: 400 12px/1.4 var(--font-ui);
@@ -1696,14 +1668,7 @@ dialog.settings-dialog[open] {
     font-size: 11px;
   }
   .settings-content {
-    padding: 16px 12px;
-  }
-  .settings-heading {
-    flex-basis: 50px;
-    padding: 12px 14px;
-  }
-  .settings-heading h2 {
-    font-size: 18px;
+    padding: 2px 0 16px 12px;
   }
   .confidence-row {
     gap: 8px;
