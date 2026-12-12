@@ -32,6 +32,23 @@ test('all interface typography uses the bundled monospaced font', () => {
   );
 });
 
+test('curriculum topic controls stay hidden until their row is hovered or focused', () => {
+  const css = fs.readFileSync(
+    new URL('../web/styles.css', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    css,
+    /\.edit-lesson \.controls,\s*\.module-card-header \.controls \{\s*opacity: 0;/,
+  );
+  assert.match(css, /\.edit-lesson:hover \.controls,/);
+  assert.match(css, /\.module-card-header:hover \.controls,/);
+  assert.match(
+    css,
+    /\.module-card-header:focus-within \.controls \{\s*opacity: 1;/,
+  );
+});
+
 // Exercise the real browser module against the real local API in a DOM.
 test('browser workflow: simplified navigation, curriculum + AI planner, lesson controls, map, and settings data', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-ui-'));

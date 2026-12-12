@@ -633,15 +633,23 @@ select {
 }
 .edit-lesson .controls,
 .module-card-header .controls {
-  opacity: 0.65;
+  opacity: 0;
   display: flex;
   align-items: center;
   gap: 0;
+  transition: opacity 0.15s ease;
 }
 .edit-lesson:hover .controls,
 .module-card-header:hover .controls,
-.controls:focus-within {
+.edit-lesson:focus-within .controls,
+.module-card-header:focus-within .controls {
   opacity: 1;
+}
+@media (hover: none) {
+  .edit-lesson .controls,
+  .module-card-header .controls {
+    opacity: 1;
+  }
 }
 .edit-lesson .title {
   font-family: var(--font-ui);
