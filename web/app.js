@@ -1177,7 +1177,7 @@ document.addEventListener('click', async (event) => {
         break;
       }
       case 'delete-session': {
-        const inSettings = dialog.open;
+        const inSettings = state.view === 'settings';
         const doDelete = async () => {
           applyProject(await api(purl(`/sessions/${id}`), { method: 'DELETE' }));
           if (inSettings) {

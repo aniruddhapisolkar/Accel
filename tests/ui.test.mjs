@@ -549,6 +549,14 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
   assert.ok($('.settings-content').textContent.includes('Export .learn'));
   click('[data-action="manage-history"]');
   assert.ok($('.settings-content').textContent.includes('Learning sessions'));
+  const managedRows = $$('.settings-content .file-row').length;
+  assert.ok(managedRows > 0, 'saved sessions are listed in settings');
+  click('.settings-content .file-row [data-action="delete-session"]');
+  await wait(
+    () => $$('.settings-content .file-row').length === managedRows - 1,
+    'deleted session leaves the settings list',
+  );
+  assert.ok(!$('#dialog').hasAttribute('open'), 'session deleted without a dialog');
   click('[data-action="settings-data"]');
   click('[data-action="clear-data"]');
   $('#settings-data-form [value=history]').checked = true;
