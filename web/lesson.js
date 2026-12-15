@@ -195,16 +195,28 @@ export async function turn(message, draftText = message, opts = {}) {
     state.answerChoice = '';
     state.confidence = 50;
   } catch (err) {
+    let adoptedSaved = false;
     if (createdSession && sessionId && !state.session?.messages?.length) {
-      await api(purl(`/sessions/${sessionId}`), { method: 'DELETE' }).catch(
-        () => {},
-      );
-      state.session = null;
-      await refreshProject().catch(() => {});
-      handlers.hashLocation();
+      // The server saves the exchange before the stream finishes, so a
+      // dropped stream can land here after the reply was already stored.
+      // Only delete the new session once the server copy is confirmed empty.
+      const saved = await api(purl(`/sessions/${sessionId}`)).catch(() => null);
+      if (saved?.messages?.length) {
+        state.session = saved;
+        adoptedSaved = true;
+      } else if (saved) {
+        await api(purl(`/sessions/${sessionId}`), { method: 'DELETE' }).catch(
+          () => {},
+        );
+        state.session = null;
+        await refreshProject().catch(() => {});
+        handlers.hashLocation();
+      }
     }
-    state.draft = draftText;
-    saveDraft('lesson', draftText);
+    if (!adoptedSaved) {
+      state.draft = draftText;
+      saveDraft('lesson', draftText);
+    }
     toast(errorMessage(err), err.name !== 'AbortError');
   } finally {
     cancelStreamPaint();

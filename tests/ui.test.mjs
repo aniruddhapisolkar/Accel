@@ -581,4 +581,41 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
   await wait(() => $('#toast-undo'), 'undo toast shown');
   click('#toast-undo');
   await wait(() => $$('.note-row').some((r) => r.textContent.includes('Undoable note')), 'note restored via undo');
+
+  // A stream that drops after the server saved the reply must not delete
+  // the brand-new session; the saved exchange is adopted instead.
+  const linearLink = $$('.lesson-link').find((b) =>
+    b.textContent.includes('Linear independence'),
+  );
+  assert.ok(linearLink, 'linear independence lesson in sidebar');
+  linearLink.click();
+  await wait(
+    () =>
+      $('.window-title')?.textContent === 'Linear independence' &&
+      $('[data-action="begin-session"]'),
+    'fresh lesson without a session',
+  );
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (target, options) => {
+    const res = await realFetch(target, options);
+    if (String(target).includes('/turn')) {
+      return new Response(
+        'event: error\ndata: {"status":502,"error":"simulated stream drop"}\n\n',
+        { headers: { 'content-type': 'text/event-stream' } },
+      );
+    }
+    return res;
+  };
+  click('[data-action="begin-session"]');
+  await wait(
+    () => $('.message.assistant')?.textContent.includes('begin with the vectors'),
+    'saved reply adopted after the stream drop',
+  );
+  globalThis.fetch = realFetch;
+  assert.ok(
+    $$('.session-name').some((b) =>
+      b.textContent.includes('Linear independence'),
+    ),
+    'new session kept in the sidebar',
+  );
 });
