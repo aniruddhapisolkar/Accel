@@ -38,6 +38,14 @@ test('reads plain and compressed PDF content streams', () => {
   );
 });
 
+test('rejects a flate stream that inflates past the size limit', () => {
+  const compressed = zlib.deflateSync(Buffer.alloc(25 * 1024 * 1024, 65));
+  assert.equal(
+    pdfText(document(compressed, '/Filter /FlateDecode')),
+    '',
+  );
+});
+
 test('keeps line breaks between text-showing operators', () => {
   const text = streamText(
     Buffer.from('BT (First line) Tj 0 -14 Td (Second line) Tj ET').toString('latin1'),

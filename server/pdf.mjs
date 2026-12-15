@@ -21,8 +21,16 @@ export const DOC_INDEX_VERSION = 1;
 
 function inflate(bytes) {
   for (const read of [
-    () => zlib.inflateSync(bytes, { finishFlush: zlib.constants.Z_SYNC_FLUSH }),
-    () => zlib.inflateRawSync(bytes, { finishFlush: zlib.constants.Z_SYNC_FLUSH }),
+    () =>
+      zlib.inflateSync(bytes, {
+        finishFlush: zlib.constants.Z_SYNC_FLUSH,
+        maxOutputLength: INFLATED_LIMIT + 1,
+      }),
+    () =>
+      zlib.inflateRawSync(bytes, {
+        finishFlush: zlib.constants.Z_SYNC_FLUSH,
+        maxOutputLength: INFLATED_LIMIT + 1,
+      }),
   ]) {
     try {
       return read();

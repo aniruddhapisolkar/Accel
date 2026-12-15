@@ -73,7 +73,7 @@ fn find_last_before(haystack: &[u8], needle: &[u8], before: usize) -> Option<usi
 
 fn inflate(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
-    let mut decoder = ZlibDecoder::new(bytes);
+    let mut decoder = ZlibDecoder::new(bytes).take(INFLATED_LIMIT as u64 + 1);
     match decoder.read_to_end(&mut out) {
         Ok(_) if !out.is_empty() => Some(out),
         _ => None,
@@ -901,6 +901,17 @@ mod tests {
         let compressed = encoder.finish().unwrap();
         let pdf = document(&compressed, "/Filter /FlateDecode");
         assert_eq!(pdf_text(&pdf, 10_000), "Span is every linear combination");
+    }
+
+    #[test]
+    fn rejects_flate_streams_past_the_inflated_limit() {
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder
+            .write_all(&vec![b'A'; INFLATED_LIMIT + 1024 * 1024])
+            .unwrap();
+        let compressed = encoder.finish().unwrap();
+        let pdf = document(&compressed, "/Filter /FlateDecode");
+        assert_eq!(pdf_text(&pdf, 10_000), "");
     }
 
     #[test]
