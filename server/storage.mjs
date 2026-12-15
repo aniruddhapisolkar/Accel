@@ -969,7 +969,13 @@ export class Project {
     this.touch();
   }
   attempts() {
-    return read(this.file('learning-history/attempts.json'), []);
+    const list = read(this.file('learning-history/attempts.json'), []);
+    if (!Array.isArray(list)) return list;
+    // Imported histories may not be stored in order; every reader treats
+    // array order as chronology, so normalize it here.
+    return list.sort(
+      (a, b) => (Date.parse(a?.at) || 0) - (Date.parse(b?.at) || 0),
+    );
   }
   writeAttempts(attempts) {
     writeJSON(this.file('learning-history/attempts.json'), attempts);

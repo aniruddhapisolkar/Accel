@@ -2214,7 +2214,16 @@ impl Project {
     }
 
     pub fn attempts(&self) -> AppResult<Vec<Attempt>> {
-        read_json_or(&self.file("learning-history/attempts.json")?, Vec::new)
+        let mut attempts: Vec<Attempt> =
+            read_json_or(&self.file("learning-history/attempts.json")?, Vec::new)?;
+        // Imported histories may not be stored in order; every reader treats
+        // array order as chronology, so normalize it here.
+        attempts.sort_by_key(|a| {
+            chrono::DateTime::parse_from_rfc3339(&a.at)
+                .map(|d| d.timestamp_millis())
+                .unwrap_or(0)
+        });
+        Ok(attempts)
     }
 
     pub fn write_attempts(&self, attempts: Vec<Attempt>) -> AppResult<()> {
@@ -3033,5 +3042,40 @@ mod tests {
         // Astral emoji takes 2 UTF-16 code units in JS.
         assert!(required_text(Some("😀"), "Title", 1).is_err());
         assert_eq!(required_text(Some("😀"), "Title", 2).unwrap(), "😀");
+    }
+
+    #[test]
+    fn attempts_are_read_back_in_chronological_order() {
+        let (_dir, storage) = fixture("accel-attempt-order");
+        let project = storage.create(Some("Linear Algebra")).unwrap();
+        let attempt = |id: &str, at: &str| Attempt {
+            id: id.into(),
+            at: at.into(),
+            session_id: "session-1".into(),
+            message_id: "message-1".into(),
+            reply_id: None,
+            lesson_id: None,
+            mode: "learn".into(),
+            node_id: None,
+            node_title: "Span".into(),
+            verdict: "correct".into(),
+            hint_rung: 0,
+            break_type: "none".into(),
+            demand: "recall".into(),
+            kind: "check".into(),
+            confidence: None,
+            fresh: true,
+            surface_hash: "hash".into(),
+            surface: None,
+        };
+        project
+            .write_attempts(vec![
+                attempt("later", "2026-01-02T00:00:00.000Z"),
+                attempt("earlier", "2026-01-01T00:00:00.000Z"),
+            ])
+            .unwrap();
+        let attempts = project.attempts().unwrap();
+        let ids: Vec<&str> = attempts.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, vec!["earlier", "later"]);
     }
 }

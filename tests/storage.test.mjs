@@ -39,6 +39,19 @@ test('default data directory is contained in the installation, independently of 
   );
 });
 
+test('attempts are read back in chronological order', (t) => {
+  const s = fixture(t),
+    p = s.create('Linear Algebra');
+  p.writeAttempts([
+    { id: 'later', at: '2026-01-02T00:00:00.000Z' },
+    { id: 'earlier', at: '2026-01-01T00:00:00.000Z' },
+  ]);
+  assert.deepEqual(
+    p.attempts().map((a) => a.id),
+    ['earlier', 'later'],
+  );
+});
+
 test('outline parsing and stable curriculum identities when moving lessons', (t) => {
   const s = fixture(t),
     p = s.create('Linear Algebra');
