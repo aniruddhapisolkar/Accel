@@ -241,3 +241,34 @@ test('streams incremental SSE deltas across OpenAI, Anthropic, and Gemini and re
   assert.equal(gemReply, 'Gemini');
   assert.deepEqual(gemDeltas, ['Gem', 'ini']);
 });
+
+function fakeCli(t, key, script) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'accel-cli-test-'));
+  const binary = path.join(dir,'fake');
+  fs.writeFileSync(binary,'#!/usr/bin/env node\n' + script,{mode:0o700});
+  const previous = process.env[key];
+  process.env[key] = binary;
+  t.after(() => {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+    fs.rmSync(dir,{recursive:true,force:true});
+  });
+}
+
+test('Antigravity negotiates ACP, reads only matching agent chunks and cancels', async t => {
+  fakeCli(t, 'ACCEL_AGY_PATH', `
+    require('node:readline').createInterface({input:process.stdin}).on('line', line=>{
+      const {id,method,params} = JSON.parse(line);
+      const send=v=>console.log(JSON.stringify(v));
+      if(method==='session/prompt'){
+        if(params.prompt[0].text.includes('wait'))return;
+        send({method:'session/update',params:{sessionId:'s',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'OK'}}}});
+      }
+      send({id,result:{sessionId:'s'}});
+    });
+  `);
+  const c = normalizeConnection({provider:'antigravity',model:'default',apiKey:'unused'});
+  assert.equal(c.apiKey,'');
+  assert.equal(await generate(c,'system',[{role:'user',content:'hello'}]),'OK');
+  await assert.rejects(generate(c,'system',[{role:'user',content:'wait'}],{signal:AbortSignal.timeout(100)}),/Cancelled/);
+});

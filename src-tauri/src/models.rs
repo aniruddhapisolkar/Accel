@@ -14,7 +14,8 @@ use uuid::Uuid;
 use crate::error::{AppError, AppResult};
 use crate::storage::{required_text, Connection, Storage};
 
-const PROVIDERS: [(&str, &str, &str); 6] = [
+const PROVIDERS: [(&str, &str, &str); 7] = [
+    ("antigravity", "Antigravity (local CLI)", ""),
     ("openai", "OpenAI", "https://api.openai.com/v1"),
     ("anthropic", "Anthropic", "https://api.anthropic.com/v1"),
     (
@@ -100,7 +101,9 @@ pub fn normalize_connection(
         return Err(AppError::bad_request("Choose a supported provider."));
     };
 
+    let local = matches!(provider, "antigravity");
     let api_key = match obj.get("apiKey") {
+        _ if local => String::new(),
         None => previous
             .map(|p| p.api_key.trim().to_string())
             .unwrap_or_default(),
@@ -111,7 +114,7 @@ pub fn normalize_connection(
     {
         return Err(AppError::bad_request("Invalid API key."));
     }
-    if provider != "custom" && api_key.is_empty() {
+    if !local && provider != "custom" && api_key.is_empty() {
         return Err(AppError::bad_request("Enter your API key."));
     }
 
@@ -722,6 +725,12 @@ pub async fn discover_models(
     connection: &Connection,
     cancel: &CancellationToken,
 ) -> AppResult<Vec<ModelInfo>> {
+    if connection.provider == "antigravity" {
+        return Ok(vec![ModelInfo {
+            id: "default".into(),
+            name: "Antigravity default".into(),
+        }]);
+    }
     if connection.provider == "google" {
         let data = request(
             client,
@@ -1006,6 +1015,9 @@ async fn generate_once(
 ) -> AppResult<String> {
     let model = &connection.model;
     let _ = USAGE.try_with(|scope| scope.borrow_mut().push((0, 0)));
+    if matches!(connection.provider.as_str(), "antigravity") {
+        return crate::cli::generate(connection, system, messages, cancel).await;
+    }
     let stream = opts.on_event.is_some() && !opts.test;
     let result = if connection.provider == "anthropic" {
         let msgs: Vec<Value> = messages

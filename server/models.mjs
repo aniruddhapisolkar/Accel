@@ -14,7 +14,10 @@ function account(data) {
 import { createHash, randomUUID } from 'node:crypto';
 import { AppError, requiredText } from './storage.mjs';
 
+import { localModel } from './cli.mjs';
+const localProviders = new Set(['antigravity']);
 const PROVIDERS = {
+  antigravity: {name:'Antigravity (local CLI)',url:''},
   openai: { name: 'OpenAI', url: 'https://api.openai.com/v1' },
   anthropic: { name: 'Anthropic', url: 'https://api.anthropic.com/v1' },
   google: {
@@ -39,11 +42,11 @@ export function normalizeConnection(input, previous = null, needModel = true) {
   if (!input || !Object.hasOwn(PROVIDERS, input.provider))
     throw new AppError('Choose a supported provider.');
   const provider = input.provider;
-  const rawKey = input.apiKey === undefined ? previous?.apiKey : input.apiKey;
+  const rawKey = localProviders.has(provider) ? null : input.apiKey === undefined ? previous?.apiKey : input.apiKey;
   const apiKey = typeof rawKey === 'string' ? rawKey.trim() : '';
   if (apiKey.length > 12000 || /[^\x20-\x7e]/.test(apiKey))
     throw new AppError('Invalid API key.');
-  if (provider !== 'custom' && !apiKey)
+  if (!localProviders.has(provider) && provider !== 'custom' && !apiKey)
     throw new AppError('Enter your API key.');
   let baseUrl = PROVIDERS[provider].url;
   if (provider === 'custom') {
@@ -428,6 +431,7 @@ async function request(
   }
 }
 export async function discoverModels(connection, signal) {
+  if (connection.provider === 'antigravity') return [{id:'default',name:'Antigravity default'}];
   let data;
   if (connection.provider === 'google') {
     data = await request(connection, '/models?pageSize=100', {
@@ -521,6 +525,7 @@ async function generateOnce(
   messages,
   { signal, test = false, conversationId, onDelta, onReset } = {},
 ) {
+  if (localProviders.has(connection.provider)) return localModel(connection,system,messages,signal);
   const model = connection.model;
   const stream = Boolean(onDelta) && !test;
   let result;

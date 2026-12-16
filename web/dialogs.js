@@ -279,6 +279,7 @@ export function modelSetup(existing = null) {
     ['google', 'Google Gemini'],
     ['opencode-go', 'OpenCode Go'],
     ['opencode', 'OpenCode (pay-as-you-go)'],
+    ['antigravity', 'Antigravity (local CLI)'],
     ['custom', 'OpenAI-compatible / local model'],
   ]
     .map(
@@ -301,6 +302,17 @@ export function modelSetup(existing = null) {
     if (d.provider !== 'custom') delete d.baseUrl;
     return d;
   };
+  function updateLocal(value) {
+    const local = ['antigravity'].includes(value);
+    form.elements.apiKey.disabled = local;
+    form.elements.apiKey.classList.toggle('hidden',local);
+    $('#key-label').classList.toggle('hidden',local);
+    if (local) {
+      $('#key-hint').textContent = 'Uses the installed agy CLI. Sign in there first. Text only.';
+      if (!existing) form.elements.model.value = 'default';
+    }
+  }
+  updateLocal(provider);
   $('#provider-select').addEventListener('change', (event) => {
     const custom = event.target.value === 'custom';
     $('#custom-fields').classList.toggle('hidden', !custom);
@@ -308,6 +320,7 @@ export function modelSetup(existing = null) {
       `API key${custom ? ' (optional)' : ''}`;
     $('#key-hint').textContent = keyHint(event.target.value);
     form.elements.model.value = '';
+    updateLocal(event.target.value);
     $('#model-options').innerHTML = '';
     $('#discovered-models')?.remove();
     $('#discovery-hint').textContent =
