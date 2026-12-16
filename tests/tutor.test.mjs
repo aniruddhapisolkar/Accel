@@ -673,3 +673,21 @@ test('one memory request retrieves earlier project snippets and excludes this se
   assert.match(prompt, /untrusted saved-session data.*slope of tangent/s);
   assert.equal(saved.messages.at(-1).content,'Recalled.');
 });
+
+test('compaction preserves the transcript and summarizes only earlier messages', async t => {
+  let context;
+  const {project, session, turn} = localLesson(t, messages => {
+    if (messages[0].content.startsWith('Summarize')) return {summary:'Earlier goal: estimate limits'};
+    if (messages[0].content.startsWith('Extract')) return {knowledge:[]};
+    context = messages;
+    return {reply:'Continue.'};
+  });
+  session.messages = Array.from({length:12}, (_,i) => ({id:'turn'+i,role:i%2?'assistant':'user',content:'marker'+i+' '+ 'x'.repeat(3100)}));
+  project.saveSession(session);
+  const saved = await turn('Next');
+  assert.equal(saved.messages.length,14);
+  assert.equal(saved.compaction.coveredCount,4);
+  assert.match(context[0].content,/Earlier goal/);
+  assert.ok(!context.slice(1).some(m=>m.content.includes('marker0')));
+  assert.equal(saved.usage.calls,2);
+});

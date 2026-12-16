@@ -507,6 +507,11 @@ function validateSession(value, relative) {
     typeof value.lessonTitle !== 'string' ||
     typeof value.createdAt !== 'string' ||
     typeof value.updatedAt !== 'string' ||
+    (value.compaction !== undefined && (!value.compaction || typeof value.compaction.summary !== 'string' ||
+      value.compaction.summary.length > 12000 || !validId(value.compaction.throughMessageId) ||
+      !Number.isSafeInteger(value.compaction.coveredCount) || value.compaction.coveredCount < 1)) ||
+    (value.usage !== undefined && ['inputTokens','outputTokens','calls','contextTokens'].some(k =>
+      !Number.isSafeInteger(value.usage?.[k]) || value.usage[k] < 0)) ||
     !Array.isArray(value.messages) ||
     value.messages.some(
       (m) =>
@@ -952,6 +957,7 @@ export class Project {
       message.id,
       ...(paired >= 0 ? [session.messages[paired].id] : []),
     ]);
+    delete session.compaction;
     session.messages = session.messages.filter((m) => !removed.has(m.id));
     if (!session.messages.length) delete session.sentNativeMaterialIds;
     this.saveSession(session);

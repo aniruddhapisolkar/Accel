@@ -402,6 +402,34 @@ fn extract_delta_from_sse(provider: &str, payload: &Value) -> Result<String, App
     Ok(String::new())
 }
 
+tokio::task_local! {
+ pub(crate) static USAGE: std::cell::RefCell<Vec<(u64,u64)>>;
+}
+fn account(data: &Value) {
+    let Some(u) = data
+        .get("usage")
+        .or_else(|| data.get("usageMetadata"))
+        .or_else(|| data.pointer("/message/usage"))
+    else {
+        return;
+    };
+    let count = |keys: &[&str]| keys.iter().find_map(|k| u[*k].as_u64()).unwrap_or_default();
+    let _ = USAGE.try_with(|scope| {
+        if let Some((input, output)) = scope.borrow_mut().last_mut() {
+            *input = (*input).max(
+                count(&["prompt_tokens", "input_tokens", "promptTokenCount"])
+                    .saturating_add(count(&["cache_read_input_tokens"]))
+                    .saturating_add(count(&["cache_creation_input_tokens"])),
+            );
+            *output = (*output).max(count(&[
+                "completion_tokens",
+                "output_tokens",
+                "candidatesTokenCount",
+            ]));
+        }
+    });
+}
+
 async fn read_sse_answer(
     c: &Connection,
     response: reqwest::Response,
@@ -430,6 +458,7 @@ async fn read_sse_answer(
         let Ok(parsed) = serde_json::from_str::<Value>(data) else {
             return Ok(false);
         };
+        account(&parsed);
         match extract_delta_from_sse(&c.provider, &parsed) {
             Ok(piece) => {
                 if !piece.is_empty() {
@@ -976,6 +1005,7 @@ async fn generate_once(
     cancel: &CancellationToken,
 ) -> AppResult<String> {
     let model = &connection.model;
+    let _ = USAGE.try_with(|scope| scope.borrow_mut().push((0, 0)));
     let stream = opts.on_event.is_some() && !opts.test;
     let result = if connection.provider == "anthropic" {
         let msgs: Vec<Value> = messages
@@ -1052,6 +1082,9 @@ async fn generate_once(
                 .unwrap()
                 .insert("stream".to_string(), json!(true));
         }
+        if stream && connection.provider == "openai" {
+            body["stream_options"] = json!({"include_usage":true});
+        }
         if opts.test {
             let map = body.as_object_mut().unwrap();
             if connection.provider == "openai" {
@@ -1076,6 +1109,7 @@ async fn generate_once(
         .await?
     };
 
+    account(&result);
     let answer = if let Some(streamed) = result.get("__streamedText").and_then(Value::as_str) {
         Some(streamed.to_string())
     } else {
@@ -2089,4 +2123,18 @@ mod tests {
 
         let _ = tx.send(());
     }
+}
+
+#[tokio::test]
+async fn token_usage_formats() {
+    USAGE
+        .scope(std::cell::RefCell::new(vec![(0, 0)]), async {
+            account(&json!({"usage":{"prompt_tokens":10,"completion_tokens":1}}));
+            account(&json!({"usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":2}}));
+            account(
+                &json!({"usage":{"input_tokens":8,"cache_read_input_tokens":5,"output_tokens":3}}),
+            );
+            USAGE.with(|v| assert_eq!(v.borrow()[0], (13, 3)));
+        })
+        .await
 }

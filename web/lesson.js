@@ -67,7 +67,9 @@ export function renderPlanPanel() {
 
 function answerDock(working) {
   const question = activeQuestion();
-  const footer = `<div class="dock-stats"><span class="spacer"></span>${webSearchToggle()}${modelPill()}</div>`;
+  const usage = state.session?.usage;
+  const meter = usage ? `<span title="${e(usage.inputTokens)} input · ${e(usage.outputTokens)} output tokens reported across ${e(usage.calls)} calls. Cost unavailable.">Context ≈ ${e(usage.contextTokens)} tokens</span>` : '';
+  const footer = `<div class="dock-stats">${meter}<span class="spacer"></span>${webSearchToggle()}${modelPill()}</div>`;
   if (state.busy?.kind === 'session') {
     return `<div class="session-dock"><div class="dock-inner">
       ${state.queued.map(item => `<div class="queued-steer row"><span class="truncate grow">Queued: ${e(item.message)}</span>${ib('close','unqueue','Remove follow-up',{'data-id':item.id})}</div>`).join('')}

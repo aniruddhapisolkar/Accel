@@ -172,7 +172,28 @@ pub struct SessionMessage {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct Compaction {
+    pub summary: String,
+    pub through_message_id: String,
+    pub covered_count: usize,
+    pub updated_at: String,
+}
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub calls: u64,
+    pub context_tokens: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct Session {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<Compaction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Usage>,
     pub id: String,
     pub lesson_id: String,
     pub lesson_title: String,
@@ -1087,6 +1108,20 @@ fn reject_fake_png() {
 }
 
 fn validate_session(value: &Value, relative: &str) -> AppResult<()> {
+    if let Some(c) = value.get("compaction") {
+        let parsed: Compaction = serde_json::from_value(c.clone())
+            .map_err(|_| AppError::bad_request("Invalid summary."))?;
+        if parsed.summary.chars().count() > 12000
+            || parsed.covered_count == 0
+            || !valid_id(&parsed.through_message_id)
+        {
+            return Err(AppError::bad_request("Invalid summary."));
+        }
+    }
+    if let Some(u) = value.get("usage") {
+        serde_json::from_value::<Usage>(u.clone())
+            .map_err(|_| AppError::bad_request("Invalid usage."))?;
+    }
     let Some(obj) = value.as_object() else {
         return Err(AppError::bad_request("Invalid learning session."));
     };
@@ -2071,6 +2106,8 @@ impl Project {
         let lesson = self.lesson(lid)?;
         let created_at = now();
         let mut session = Session {
+            compaction: None,
+            usage: None,
             id: uid(),
             lesson_id: lid.to_string(),
             lesson_title: lesson.title,
@@ -2163,6 +2200,7 @@ impl Project {
 
     pub fn delete_exchange(&self, session_id: &str, message_id: &str) -> AppResult<Session> {
         let mut session = self.session(session_id)?;
+        session.compaction = None;
         let mid = check_id(message_id)?;
         let idx = session
             .messages

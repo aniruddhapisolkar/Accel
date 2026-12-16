@@ -1,3 +1,16 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+export const usageScope = new AsyncLocalStorage();
+function account(data) {
+  const current = usageScope.getStore()?.at(-1);
+  const u = data?.usage || data?.usageMetadata || data?.message?.usage;
+  if (!current || !u) return;
+  const count = n => Number.isSafeInteger(n) && n > 0 ? n : 0;
+  current.input = Math.max(current.input, count(u.prompt_tokens ?? u.input_tokens ?? u.promptTokenCount)
+    + count(u.cache_read_input_tokens) + count(u.cache_creation_input_tokens));
+  current.output = Math.max(current.output, count(u.completion_tokens ?? u.output_tokens ?? u.candidatesTokenCount));
+}
+
 import { createHash, randomUUID } from 'node:crypto';
 import { AppError, requiredText } from './storage.mjs';
 
@@ -262,6 +275,7 @@ async function readSSEAnswer(c, response, { signal, timeout, onDelta }) {
     let parsed;
     try {
       parsed = JSON.parse(data);
+      account(parsed);
     } catch {
       return false;
     }
@@ -554,6 +568,7 @@ async function generateOnce(
       body: {
         model,
         ...(stream ? { stream: true } : {}),
+        ...(stream && connection.provider === 'openai' ? {stream_options:{include_usage:true}} : {}),
         messages: [
           { role: 'system', content: system },
           ...messages.map((m) => ({ role: m.role, content: openAIContent(m) })),
@@ -566,6 +581,7 @@ async function generateOnce(
       },
     });
   }
+  account(result);
   let answer;
   if (typeof result?.__streamedText === 'string') {
     answer = result.__streamedText;
@@ -589,6 +605,7 @@ const EMPTY_ANSWER = /^The model returned an empty response/;
 // with nothing. Retrying once turns that one-off into a normal reply instead of
 // an error the learner has to notice and resend.
 export async function generate(connection, system, messages, options = {}) {
+  usageScope.getStore()?.push({input:0,output:0});
   try {
     return await generateOnce(connection, system, messages, options);
   } catch (error) {
