@@ -529,7 +529,7 @@ function validateSession(value, relative) {
         (m.question !== undefined &&
           (m.role !== 'assistant' ||
             !m.question ||
-            !['prediction', 'check', 'practice'].includes(m.question.kind) ||
+            !['prediction', 'check', 'practice', 'coding'].includes(m.question.kind) ||
             typeof m.question.prompt !== 'string' ||
             !Array.isArray(m.question.options) ||
             m.question.options.length > 5 ||
@@ -640,7 +640,7 @@ function validateAttempts(value) {
       a.hintRung > 5 ||
       !ATTEMPT_BREAKS.includes(a.breakType) ||
       ![...ATTEMPT_DEMANDS, ''].includes(a.demand) ||
-      !['prediction', 'check', 'practice', ''].includes(a.kind) ||
+      !['prediction', 'check', 'practice', 'coding', ''].includes(a.kind) ||
       (a.confidence !== undefined &&
         a.confidence !== null &&
         (!Number.isInteger(a.confidence) ||

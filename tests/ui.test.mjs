@@ -380,6 +380,15 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
       ),
     'first tutor turn',
   );
+  {
+    const { state } = await import(pathToFileURL(path.join(tmpWeb, 'state.js')).href);
+    const { renderLesson, activeQuestion } = await import(pathToFileURL(path.join(tmpWeb, 'lesson.js')).href);
+    const last = state.session.messages.at(-1);
+    const original = activeQuestion();
+    last.question = { kind: 'coding', language: 'python', options: [], prompt: 'Try it', starterCode: 'print(42)' };
+    assert.match(renderLesson(), /print\(42\).*run-code/s);
+    last.question = original;
+  }
   assert.ok($('.katex'), 'math rendered');
   assert.equal(searches, 1);
   assert.equal($('.web-sources a').href, 'https://example.org/textbook');

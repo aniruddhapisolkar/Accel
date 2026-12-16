@@ -570,7 +570,9 @@ document.addEventListener('submit', (event) => {
     const draft = event.target.elements.message.value;
     let message = draft;
     const q = activeQuestion();
-    if (q && state.answerChoice) {
+    if (q?.kind === 'coding' && $('#solution')) {
+      message = `My ${q.language} solution:\n${state.solution}\nConfidence: ${state.confidence}%\n${draft}`;
+    } else if (q && state.answerChoice) {
       const choice =
         state.answerChoice === 'unknown'
           ? "I don't know"
@@ -592,6 +594,12 @@ document.addEventListener('submit', (event) => {
 });
 
 document.addEventListener('input', (event) => {
+  if (event.target.id === 'solution') {
+    state.solution = event.target.value;
+    $('#lesson-form button[type=submit]').disabled = !state.solution.trim() && !state.draft.trim();
+    $('#run-result').textContent = state.runResult = '';
+    return;
+  }
   if (event.target.id === 'session-search') {
     state.sidebarQuery = event.target.value;
     $('#sidebar-rows').innerHTML = sessionRows();
@@ -622,7 +630,7 @@ document.addEventListener('input', (event) => {
     state.draft = event.target.value;
     saveDraft('lesson', state.draft);
     const btn = $('#lesson-form button[type=submit]');
-    if (btn) btn.disabled = !state.draft.trim() && !state.answerChoice;
+    if (btn) btn.disabled = !state.draft.trim() && !state.answerChoice && !$('#solution')?.value.trim();
   }
   if (event.target.closest('#planner-form') && event.target.name === 'message') {
     state.plannerDraft = event.target.value;
@@ -725,6 +733,7 @@ document.addEventListener('keydown', (event) => {
     !event.isComposing &&
     event.target.tagName === 'TEXTAREA'
   ) {
+    if (event.target.id === 'solution') return;
     const form = event.target.closest('form');
     if (
       (['home-form', 'lesson-form', 'planner-form'].includes(form?.id) &&
@@ -765,7 +774,7 @@ document.addEventListener('change', async (event) => {
         row.classList.toggle('selected', $('input', row).checked),
       );
       const btn = $('#lesson-form button[type=submit]');
-      if (btn) btn.disabled = !state.draft.trim() && !state.answerChoice;
+      if (btn) btn.disabled = !state.draft.trim() && !state.answerChoice && !$('#solution')?.value.trim();
     }
     if (event.target.id === 'session-select' && event.target.value) {
       if (!canNavigate()) {
@@ -1144,6 +1153,24 @@ document.addEventListener('click', async (event) => {
           `Practice these ideas in a mixed session, weakest first, each in a fresh kind of situation. Do not announce which idea each problem targets.\n${picked.map((n) => `- ${n.title}: ${n.statement}`).join('\n')}`,
           [...state.selectedMaterials],
         );
+        break;
+      }
+      case 'run-code': {
+        const q = activeQuestion();
+        if (state.busy || q?.kind !== 'coding' || !window.confirm('Run this code and its tests with full local permissions? Only run code you trust.')) break;
+        const controller = new AbortController();
+        state.busy = { kind: 'code', controller };
+        render();
+        try {
+          const r = await api(purl(`/sessions/${state.session.id}/run`), {
+            method: 'POST', signal: controller.signal, headers: { 'X-Accel-Run': 'local' },
+            data: { language: q.language, code: state.solution, tests: q.tests || '' },
+          });
+          state.runResult = [r.timedOut ? 'Timed out' : r.truncated ? 'Output limit reached' : r.ok ? 'Passed' : 'Failed', r.stdout, r.stderr].join('\n').trim();
+        } finally {
+          state.busy = null;
+          render();
+        }
         break;
       }
       case 'hint-request':

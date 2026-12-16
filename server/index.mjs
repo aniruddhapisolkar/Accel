@@ -1,3 +1,4 @@
+import { runCode } from './runner.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -377,6 +378,12 @@ export function createApp({ storage = new Storage() } = {}) {
       if (section === 'generated' && item && !action && method === 'DELETE') {
         p.deleteGenerated(item);
         return json(res, p.snapshot());
+      }
+      if (section === 'sessions' && item && action === 'run' && method === 'POST') {
+        if (!req.headers.origin || req.headers['x-accel-run'] !== 'local')
+          throw new AppError('Local confirmation required.', 403);
+        p.session(item);
+        return json(res, await operation(p, res, signal => runCode(payload, signal)));
       }
       if (section === 'sessions' && !item && method === 'POST')
         return json(res, p.newSession(payload.lessonId, payload.mode), 201);

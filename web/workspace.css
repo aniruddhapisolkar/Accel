@@ -1681,3 +1681,5 @@ body,
 .demo-block, .svg-visual { margin: 1rem 0; overflow: auto; }
 .demo-block iframe { display: block; background: white; width: 100%; min-height: 280px; border: 1px solid var(--border); }
 .svg-visual svg { max-width: 100%; height: auto; }
+.exercise textarea { display: block; width: 100%; min-height: 8em; font: inherit; white-space: pre; }
+.exercise pre { max-height: 12em; overflow: auto; white-space: pre-wrap; }

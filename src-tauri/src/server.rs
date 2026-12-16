@@ -1027,6 +1027,31 @@ async fn delete_session_exchange(
     )
 }
 
+async fn run_code(
+    State(state): State<AppState>,
+    Path((id, item)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    into_axum_result(
+        async {
+            if !headers.contains_key(header::ORIGIN)
+                || headers.get("x-accel-run").and_then(|h| h.to_str().ok()) != Some("local")
+            {
+                return Err(AppError::forbidden("Local confirmation required."));
+            }
+            let payload = optional_json_body(&headers, body).await?;
+            let p = project_or_404(&state, &id)?;
+            ensure_idle(&state, p.id())?;
+            p.session(&item)?;
+            let result =
+                run_operation(&state, p.id(), |cancel| crate::runner::run(payload, cancel)).await?;
+            ok_json(&result)
+        }
+        .await,
+    )
+}
+
 async fn run_session_turn(
     State(state): State<AppState>,
     Path((id, item)): Path<(String, String)>,
@@ -1235,6 +1260,7 @@ pub fn router(storage: Storage) -> Router {
             "/api/projects/{id}/sessions/{item}/exchanges/{detail}",
             delete(delete_session_exchange),
         )
+        .route("/api/projects/{id}/sessions/{item}/run", post(run_code))
         .route(
             "/api/projects/{id}/sessions/{item}/turn",
             post(run_session_turn),

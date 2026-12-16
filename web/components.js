@@ -16,6 +16,7 @@ import {
 
 export const questionLabel = (kind) =>
   ({
+    coding: 'Coding exercise',
     prediction: 'Prediction',
     check: 'Check your understanding',
     practice: 'Practice',

@@ -1,10 +1,10 @@
 import { $, purl, selectedLesson, state } from './state.js';
 import { markdown } from './markdown.js';
 
-export async function api(path, { method = 'GET', data, signal } = {}) {
+export async function api(path, { method = 'GET', data, signal, headers = {} } = {}) {
   const res = await fetch(path, {
     method,
-    headers: data === undefined ? {} : { 'Content-Type': 'application/json' },
+    headers: data === undefined ? headers : { ...headers, 'Content-Type': 'application/json' },
     body: data === undefined ? undefined : JSON.stringify(data),
     signal,
     cache: 'no-store',

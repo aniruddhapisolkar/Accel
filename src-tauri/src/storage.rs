@@ -120,6 +120,13 @@ pub struct WebSearchRecord {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Question {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starter_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests: Option<String>,
+
     pub kind: String,
     pub prompt: String,
     pub options: Vec<String>,
@@ -1121,7 +1128,7 @@ fn validate_session(value: &Value, relative: &str) -> AppResult<()> {
                 || !q
                     .get("kind")
                     .and_then(Value::as_str)
-                    .is_some_and(|k| matches!(k, "prediction" | "check" | "practice"))
+                    .is_some_and(|k| matches!(k, "prediction" | "check" | "practice" | "coding"))
                 || q.get("prompt").and_then(Value::as_str).is_none()
                 || opts.len() > 5
                 || opts.iter().any(|v| v.as_str().is_none())
@@ -1324,7 +1331,7 @@ fn validate_attempts(value: &Value) -> AppResult<()> {
                 .is_some_and(|v| matches!(v, "recall" | "discrimination" | "composition" | ""))
             && a.get("kind")
                 .and_then(Value::as_str)
-                .is_some_and(|v| matches!(v, "prediction" | "check" | "practice" | ""))
+                .is_some_and(|v| matches!(v, "prediction" | "check" | "practice" | "coding" | ""))
             && confidence_ok
             && a.get("fresh").and_then(Value::as_bool).is_some()
             && a.get("surfaceHash")
