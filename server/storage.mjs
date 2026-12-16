@@ -464,7 +464,7 @@ function validMessageSearch(message) {
       Array.isArray(search.sources) &&
       search.sources.length <= 5 &&
       (search.status === 'ok'
-        ? ['Exa', 'Purili'].includes(search.provider) &&
+        ? ['Exa', 'Purili', 'Tavily', 'Brave', 'Firecrawl', 'Ollama'].includes(search.provider) &&
           search.sources.length > 0
         : search.provider === undefined && search.sources.length === 0) &&
       search.sources.every((source) => {
@@ -756,6 +756,7 @@ function localSource(raw, root) {
 }
 
 export class Project {
+  searchSettings() { return read(path.resolve(this.dir, '../../settings.json'), {}).search; }
   promptOverrides() { return read(path.resolve(this.dir, '../../prompts.json'), {}); }
 
   constructor(dir, projectId) {

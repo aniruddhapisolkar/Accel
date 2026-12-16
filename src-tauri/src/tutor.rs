@@ -647,6 +647,7 @@ struct SearchPayload<'a> {
 }
 
 struct SearchContext<'a> {
+    project: &'a Project,
     conversation_id: Option<&'a str>,
     enabled: bool,
     search_urls: Option<(&'a str, &'a str)>,
@@ -664,6 +665,7 @@ async fn generate_with_search(
     cancel: &CancellationToken,
 ) -> AppResult<(String, Option<WebSearchRecord>)> {
     let SearchContext {
+        project,
         conversation_id,
         enabled,
         search_urls,
@@ -728,7 +730,12 @@ async fn generate_with_search(
     } else if let Some((exa_url, purili_url)) = search_urls {
         search_web_with_urls(client, &query, exa_url, purili_url, cancel).await?
     } else {
-        search_web(client, &query, cancel).await?
+        match project.search_settings()? {
+            Some(s) if s["provider"] != "keyless" => {
+                crate::search::keyed(&s, &query, cancel).await?
+            }
+            _ => search_web(client, &query, cancel).await?,
+        }
     };
 
     if cancel.is_cancelled() {
@@ -2595,6 +2602,7 @@ async fn run_lesson(
             prompt,
             &messages,
             SearchContext {
+                project,
                 conversation_id: Some(&conversation_id),
                 enabled: web_search_enabled,
                 search_urls,
@@ -3152,6 +3160,7 @@ pub(crate) async fn run_planner_inner(
         &system,
         &messages,
         SearchContext {
+            project,
             conversation_id: Some(&conversation_id),
             enabled: web_search_enabled,
             search_urls,

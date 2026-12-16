@@ -72,7 +72,7 @@ export function dockSetup() {
 }
 
 export function webSearchToggle() {
-  return `<button type="button" class="web-search-toggle ${state.webSearch ? 'active' : ''}" data-action="toggle-web-search" aria-pressed="${state.webSearch}" title="Optional web search. Only model-generated search queries go to Exa or Purili; results go to your model. No search key needed." ${state.busy ? 'disabled' : ''}>${icon('globe')} Web search</button>`;
+  return `<button type="button" class="web-search-toggle ${state.webSearch ? 'active' : ''}" data-action="toggle-web-search" aria-pressed="${state.webSearch}" title="Optional web search. Queries go to your configured search provider and results go to your model." ${state.busy ? 'disabled' : ''}>${icon('globe')} Web search</button>`;
 }
 
 function webSearchSources(search) {

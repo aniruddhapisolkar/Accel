@@ -993,6 +993,19 @@ document.addEventListener('click', async (event) => {
       case 'models':
         modelDialog();
         break;
+      case 'save-search':
+      case 'remove-search':
+      case 'search-settings': {
+        const saved = await api('/api/search-settings', action === 'save-search' ?
+          {method:'PUT',data:{provider:$('#search-engine').value,key:$('#search-key').value}} :
+          {method:action === 'remove-search' ? 'DELETE' : 'GET'});
+        showSettings('search', `<h2>Web search</h2><p>Search is optional. Choose a provider for lessons and planning.</p>
+          <label>Engine <select id="search-engine">${['keyless','tavily','brave','exa','firecrawl','ollama'].map(p =>
+            `<option value="${p}" ${p === saved.provider ? 'selected' : ''}>${p === 'keyless' ? 'Keyless (Exa / Purili)' : p === 'ollama' ? 'Ollama hosted' : p}</option>`).join('')}</select></label>
+          <label>API key <input type="password" id="search-key" autocomplete="off" placeholder="${saved.hasKey ? 'Key saved' : 'Optional for keyless'}"></label>
+          ${button('Save','save-search')}${saved.hasKey ? button('Remove current key','remove-search') : ''}`);
+        break;
+      }
       case 'settings-prompts':
         await promptSettings();
         break;

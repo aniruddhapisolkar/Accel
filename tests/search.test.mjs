@@ -255,3 +255,21 @@ test('model-directed search is opt-in, provider neutral, and stored with its res
   assert.equal(p.sessions().length, 0);
   assert.equal(p.planner().messages.length, 0);
 });
+
+test('keyed search uses only the requested adapter and suppresses echoed secrets',async t=>{
+  const key = 'private-search-secret';
+  let calls=0;
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    calls++;
+    assert.ok(!url.includes(key));
+    assert.ok(JSON.stringify(options.headers).includes(key));
+    const results=[{title:'Title',url:'https://example.org/',content:'safe'}, {title:key,url:'https://bad.example/'}];
+    return Response.json(url.includes('firecrawl') ? {data:{web:results}} : url.includes('brave') ? {web:{results}} : {results});
+  });
+  for(const provider of ['brave','exa','tavily','ollama','firecrawl']){
+    const result=await searchWeb('test',undefined,{provider,keys:{[provider]:key}});
+    assert.equal(result.sources.length,1);
+    assert.ok(!JSON.stringify(result).includes(key));
+  }
+  assert.equal(calls,5);
+});

@@ -1066,7 +1066,12 @@ fn valid_message_search(message: &serde_json::Map<String, Value>) -> bool {
         let provider_ok = search
             .get("provider")
             .and_then(Value::as_str)
-            .is_some_and(|p| matches!(p, "Exa" | "Purili"));
+            .is_some_and(|p| {
+                matches!(
+                    p,
+                    "Exa" | "Purili" | "Tavily" | "Brave" | "Firecrawl" | "Ollama"
+                )
+            });
         if !provider_ok || sources.is_empty() {
             return false;
         }
@@ -1820,6 +1825,19 @@ impl Project {
         &self.id
     }
 
+    pub fn search_settings(&self) -> AppResult<Option<Value>> {
+        let s: Settings = read_json_or(
+            &self
+                .dir
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("settings.json"),
+            Settings::default,
+        )?;
+        Ok(s.extra.get("search").cloned())
+    }
     pub fn prompt_overrides(&self) -> AppResult<std::collections::BTreeMap<String, String>> {
         read_json_or(
             &self

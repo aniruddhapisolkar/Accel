@@ -211,10 +211,49 @@ async function puriliSearch(query, signal) {
   return sources;
 }
 
-export async function searchWeb(query, signal) {
+async function keyedSearch(provider, key, query, signal) {
+  const urls = {tavily:'https://api.tavily.com/search', brave:'https://api.search.brave.com/res/v1/web/search',
+    exa:'https://api.exa.ai/search', firecrawl:'https://api.firecrawl.dev/v2/search', ollama:'https://ollama.com/api/web_search'};
+  if (!key || !Object.hasOwn(urls, provider)) throw Error('Unavailable');
+  const url = new URL(urls[provider]);
+  const headers = {Accept:'application/json'};
+  const opts = {headers, signal, redirect:'error'};
+  if (provider === 'brave') {
+    headers['X-Subscription-Token'] = key;
+    url.search = new URLSearchParams({q:query,count:5});
+  } else {
+    if (provider === 'exa') headers['x-api-key'] = key;
+    else headers.Authorization = 'Bearer ' + key;
+    headers['content-type'] = 'application/json';
+    opts.method = 'POST';
+    opts.body = JSON.stringify(provider === 'exa' ? {query,numResults:5,contents:{text:{maxCharacters:1200}}}
+      : provider === 'firecrawl' ? {query,limit:5} : {query,max_results:5});
+  }
+  const res = await fetch(url.href,opts);
+  if (!res.ok) throw Error('Unavailable');
+  const data = await readJSON(res);
+  const results = data.results || data.web?.results || data.data?.web || data.data;
+  if (!Array.isArray(results)) throw Error('Unavailable');
+  return sourcesFrom(results.filter(r => !JSON.stringify(r).includes(key)).map(r => ({...r,text:r.text || r.content || r.markdown || r.description})));
+}
+
+export async function searchWeb(query, signal, settings) {
   checkCancelled(signal);
   const normalized = clean(query, 500).replace(/\s+/g, ' ');
   if (!normalized) return { query: '', status: 'unavailable', sources: [] };
+  if (settings && settings.provider !== 'keyless') {
+    const id = settings.provider;
+    const key = settings.keys?.[id];
+    if (key && normalized.includes(key)) return {query:'',status:'unavailable',sources:[]};
+    try {
+      const sources = await keyedSearch(id,key,normalized,deadline(signal,15000));
+      return sources.length ? {query:normalized,provider:id[0].toUpperCase()+id.slice(1),status:'ok',sources}
+        : {query:normalized,status:'no-results',sources};
+    } catch {
+      checkCancelled(signal);
+      return {query:normalized,status:'unavailable',sources:[]};
+    }
+  }
   let hadResponse = false;
   for (const [provider, search, ms] of [
     ['Exa', exaSearch, 18000],

@@ -1041,3 +1041,120 @@ mod tests {
         assert!(res.sources.is_empty());
     }
 }
+
+pub(crate) async fn keyed(
+    settings: &Value,
+    query: &str,
+    cancel: &CancellationToken,
+) -> AppResult<SearchOutcome> {
+    let id = settings["provider"].as_str().unwrap_or_default();
+    let key = settings["keys"][id].as_str().unwrap_or_default();
+    let q = clean(Some(query), 500);
+    let mut out = SearchOutcome {
+        query: q.clone(),
+        provider: None,
+        status: "unavailable".into(),
+        sources: vec![],
+    };
+    if key.is_empty() || q.contains(key) || q.is_empty() {
+        out.query.clear();
+        return Ok(out);
+    }
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| AppError::internal("Search unavailable."))?;
+    let (name, req) = match id {
+        "tavily" => (
+            "Tavily",
+            client
+                .post("https://api.tavily.com/search")
+                .bearer_auth(key)
+                .json(&json!({"query":q,"max_results":5})),
+        ),
+        "brave" => (
+            "Brave",
+            client
+                .get("https://api.search.brave.com/res/v1/web/search")
+                .header("X-Subscription-Token", key)
+                .query(&[("q", q.as_str()), ("count", "5")]),
+        ),
+        "exa" => (
+            "Exa",
+            client
+                .post("https://api.exa.ai/search")
+                .header("x-api-key", key)
+                .json(
+                    &json!({"query":q,"numResults":5,"contents":{"text":{"maxCharacters":1200}}}),
+                ),
+        ),
+        "firecrawl" => (
+            "Firecrawl",
+            client
+                .post("https://api.firecrawl.dev/v2/search")
+                .bearer_auth(key)
+                .json(&json!({"query":q,"limit":5})),
+        ),
+        "ollama" => (
+            "Ollama",
+            client
+                .post("https://ollama.com/api/web_search")
+                .bearer_auth(key)
+                .json(&json!({"query":q,"max_results":5})),
+        ),
+        _ => return Ok(out),
+    };
+    let result = run_with_deadline(cancel, 15000, async {
+        let res = req
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|_| SearchFailure::Other)?;
+        let data = read_json(res, None, cancel).await?;
+        let rows = ["/results", "/web/results", "/data/web", "/data"]
+            .iter()
+            .find_map(|p| data.pointer(p).and_then(Value::as_array))
+            .ok_or(SearchFailure::Other)?;
+        let items: Vec<_> = rows
+            .iter()
+            .filter(|v| v.is_object() && !v.to_string().contains(key))
+            .cloned()
+            .map(|mut v| {
+                if !v["text"].is_string() {
+                    v["text"] = v
+                        .get("content")
+                        .or_else(|| v.get("markdown"))
+                        .cloned()
+                        .unwrap_or_default();
+                }
+                v
+            })
+            .collect();
+        Ok(sources_from(&items))
+    })
+    .await;
+    check_cancelled(cancel)?;
+    if let Ok(sources) = result {
+        if sources.is_empty() {
+            out.status = "no-results".into()
+        } else {
+            out.status = "ok".into();
+            out.provider = Some(name.into());
+            out.sources = sources;
+        }
+    }
+    Ok(out)
+}
+
+#[tokio::test]
+async fn search_never_forwards_key_as_query() {
+    let result = keyed(
+        &json!({"provider":"brave","keys":{"brave":"secret"}}),
+        "secret",
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert!(result.query.is_empty());
+    assert_eq!(result.status, "unavailable");
+}

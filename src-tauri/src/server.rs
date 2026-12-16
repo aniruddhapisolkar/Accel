@@ -536,6 +536,64 @@ async fn api_not_found() -> Response {
 
 // --- Connection endpoints ---
 
+async fn search_settings(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    into_axum_result(
+        async {
+            let mut settings = state.storage.settings()?;
+            if method != Method::GET {
+                let data = optional_json_body(&headers, body).await?;
+                settings = state.storage.update_settings(|s| {
+                    let search = s
+                        .extra
+                        .entry("search")
+                        .or_insert_with(|| json!({"provider":"keyless","keys":{}}));
+                    if method == Method::DELETE {
+                        let id = search["provider"].as_str().unwrap_or_default().to_owned();
+                        if let Some(keys) = search["keys"].as_object_mut() {
+                            keys.remove(&id);
+                        }
+                        search["provider"] = json!("keyless");
+                    } else {
+                        let id = data["provider"].as_str().unwrap_or_default();
+                        if !matches!(
+                            id,
+                            "keyless" | "tavily" | "brave" | "firecrawl" | "ollama" | "exa"
+                        ) {
+                            return Err(AppError::bad_request("Invalid search provider."));
+                        }
+                        if id != "keyless" {
+                            let key = data["key"]
+                                .as_str()
+                                .filter(|s| !s.is_empty())
+                                .or_else(|| search["keys"][id].as_str())
+                                .unwrap_or_default()
+                                .to_owned();
+                            if key.is_empty()
+                                || key.len() > 2000
+                                || !key.bytes().all(|b| b.is_ascii_graphic())
+                            {
+                                return Err(AppError::bad_request("Enter a valid search key."));
+                            }
+                            search["keys"][id] = json!(key);
+                        }
+                        search["provider"] = json!(id);
+                    }
+                    Ok(())
+                })?;
+            }
+            let search = settings.extra.get("search").unwrap_or(&Value::Null);
+            let id = search["provider"].as_str().unwrap_or("keyless");
+            ok_json(&json!({"provider":id,"hasKey":search["keys"][id].is_string()}))
+        }
+        .await,
+    )
+}
+
 async fn list_prompts(State(state): State<AppState>) -> Response {
     into_axum_result((|| {
         let saved = state.storage.prompts()?;
@@ -1281,6 +1339,12 @@ pub fn router(storage: Storage) -> Router {
         .route(
             "/api/connections/discover",
             post(discover_connection_models),
+        )
+        .route(
+            "/api/search-settings",
+            get(search_settings)
+                .put(search_settings)
+                .delete(search_settings),
         )
         .route("/api/prompts", get(list_prompts))
         .route("/api/prompts/{id}", put(save_prompt).delete(save_prompt))

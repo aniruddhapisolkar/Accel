@@ -384,6 +384,7 @@ async function generateWithSearch(
   messages,
   options,
   enabled,
+  project,
 ) {
   const streamer = createReplyStreamer(options);
   const genOptions = { ...options, ...streamer };
@@ -408,7 +409,7 @@ async function generateWithSearch(
   const result =
     connection.apiKey && query.includes(connection.apiKey)
       ? { query: '', status: 'unavailable', sources: [] }
-      : await searchWeb(query, options.signal);
+      : await searchWeb(query, options.signal, project?.searchSettings?.());
   if (options.signal?.aborted) throw new AppError('Generation cancelled.', 499);
   options.onStatus?.(
     result.sources.length ? 'Synthesizing sources…' : 'Composing reply…',
@@ -1418,7 +1419,7 @@ async function runLesson(
   ];
   const conversationId = JSON.stringify([project.id, 'lesson', session.id]);
   const ask = prompt => generateWithSearch(connection, prompt, messages,
-    { signal, conversationId, onStatus, onDelta, onReset }, data.webSearch === true);
+    { signal, conversationId, onStatus, onDelta, onReset }, data.webSearch === true, project);
   let { raw, webSearch } = await ask(system + '\n\n' + prompts.memory);
   const requested = extractJSON(raw);
   if (typeof requested?.memory_query === 'string') {
@@ -1688,7 +1689,7 @@ export async function runPlanner(
       onDelta,
       onReset,
     },
-    enabled === true,
+    enabled === true, project,
   );
   if (signal?.aborted) throw new AppError('Generation cancelled.', 499);
   let result = extractJSON(raw);

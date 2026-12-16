@@ -252,6 +252,26 @@ export function createApp({ storage = new Storage() } = {}) {
         throw new AppError('Invalid URL.');
       }
       const [resource, projectId, section, item, action, detail] = parts;
+      if (resource === 'search-settings' && !projectId) {
+        const input = method === 'PUT' ? await body(req) : {};
+        const settings = storage.settings();
+        const search = settings.search || {provider:'keyless', keys:{}};
+        if (method === 'DELETE') {
+          delete search.keys[search.provider];
+          search.provider = 'keyless';
+        } else if (method === 'PUT') {
+          if (!['keyless','tavily','brave','exa','firecrawl','ollama'].includes(input.provider))
+            throw new AppError('Invalid search provider.');
+          search.provider = input.provider;
+          if (search.provider !== 'keyless') {
+            const key = input.key || search.keys[search.provider];
+            if (typeof key !== 'string' || !/^[!-~]{1,2000}$/.test(key)) throw new AppError('Enter a valid search key.');
+            search.keys[search.provider] = key;
+          }
+        } else if (method !== 'GET') throw new AppError('Not found.',404);
+        if (method !== 'GET') storage.saveSettings({...settings, search});
+        return json(res, {provider:search.provider,hasKey:Boolean(search.keys[search.provider])});
+      }
       if (resource === 'prompts' && !section) {
         const saved = storage.prompts();
         if (projectId && ['PUT', 'DELETE'].includes(method)) {
