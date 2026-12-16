@@ -272,3 +272,13 @@ test('Antigravity negotiates ACP, reads only matching agent chunks and cancels',
   assert.equal(await generate(c,'system',[{role:'user',content:'hello'}]),'OK');
   await assert.rejects(generate(c,'system',[{role:'user',content:'wait'}],{signal:AbortSignal.timeout(100)}),/Cancelled/);
 });
+
+test('Claude reads text on stdin with tools disabled and no inherited API key', async t => {
+  fakeCli(t,'ACCEL_CLAUDE_PATH',`
+    const text = require('node:fs').readFileSync(0,'utf8');
+    if (process.env.ANTHROPIC_API_KEY || !text.includes('hello') || !process.argv.includes('--tools')) process.exit(1);
+    console.log(JSON.stringify({type:'result',result:'OK'}));
+  `);
+  const c = normalizeConnection({provider:'claude-code',model:'sonnet'});
+  assert.equal(await generate(c,'system',[{role:'user',content:'hello'}]),'OK');
+});

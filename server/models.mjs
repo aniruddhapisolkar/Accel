@@ -15,8 +15,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { AppError, requiredText } from './storage.mjs';
 
 import { localModel } from './cli.mjs';
-const localProviders = new Set(['antigravity']);
+const localProviders = new Set(['antigravity','claude-code']);
 const PROVIDERS = {
+  'claude-code': {name:'Claude Code (local CLI)',url:''},
   antigravity: {name:'Antigravity (local CLI)',url:''},
   openai: { name: 'OpenAI', url: 'https://api.openai.com/v1' },
   anthropic: { name: 'Anthropic', url: 'https://api.anthropic.com/v1' },
@@ -431,6 +432,7 @@ async function request(
   }
 }
 export async function discoverModels(connection, signal) {
+  if (connection.provider === 'claude-code') return ['sonnet','opus','haiku'].map(id => ({id,name:id}));
   if (connection.provider === 'antigravity') return [{id:'default',name:'Antigravity default'}];
   let data;
   if (connection.provider === 'google') {

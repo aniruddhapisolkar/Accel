@@ -6,6 +6,16 @@ import { AppError } from './storage.mjs';
 
 const fail = () => new AppError('Local model failed. Check the CLI installation and sign-in.', 502);
 
+async function claude(child, lines, system, prompt) {
+  child.stdin.end(system + '\n\nConversation (JSON):\n' + prompt);
+  const result = [];
+  for await (const line of lines) result.push(line);
+  const data = JSON.parse(result.join('\n'));
+  const text = data.result || data.text;
+  if (data.is_error || typeof text !== 'string' || !text.trim()) throw fail();
+  return text.trim();
+}
+
 async function antigravity(child, lines, cwd, system, prompt) {
   const send = data => child.stdin.write(JSON.stringify({jsonrpc:'2.0', ...data}) + '\n');
   send({id:1, method:'initialize', params:{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'Accel',version:'0.2.0'}}});
@@ -57,8 +67,10 @@ export async function localModel(connection, system, messages, signal) {
   for (const k of ['HOME','PATH','USER','TMPDIR','LANG','SystemRoot','APPDATA','USERPROFILE'])
     if (process.env[k]) env[k] = process.env[k];
   env.PATH = [env.PATH,join(env.HOME || cwd,'.local/bin'),'/opt/homebrew/bin','/usr/local/bin'].join(process.platform === 'win32' ? ';' : ':');
-  const binary = process.env.ACCEL_AGY_PATH || 'agy';
-  const args = ['acp','--stdio','--include-default-customizations=false','--sandbox','--process-per-session'];
+  const useClaude = connection.provider === 'claude-code';
+  const binary = useClaude ? process.env.ACCEL_CLAUDE_PATH || 'claude' : process.env.ACCEL_AGY_PATH || 'agy';
+  const args = useClaude ? ['-p','--output-format','json','--no-session-persistence','--disable-slash-commands',
+    '--tools','','--strict-mcp-config','--setting-sources','','--model',connection.model] : ['acp','--stdio','--include-default-customizations=false','--sandbox','--process-per-session'];
   const deadline = AbortSignal.timeout(180000);
   const stop = signal ? AbortSignal.any([deadline,signal]) : deadline;
   let child;
@@ -70,7 +82,7 @@ export async function localModel(connection, system, messages, signal) {
     child.stdin.on('error',kill);
     const error = new Promise((_, reject) => child.once('error',() => reject(fail())));
     const lines = boundedLines(child.stdout);
-    const task = antigravity(child,lines,cwd,system,prompt);
+    const task = useClaude ? claude(child, lines, system, prompt) : antigravity(child,lines,cwd,system,prompt);
     return await Promise.race([error,task]);
   } catch {
     if (signal?.aborted) throw new AppError('Cancelled.',499);

@@ -279,6 +279,7 @@ export function modelSetup(existing = null) {
     ['google', 'Google Gemini'],
     ['opencode-go', 'OpenCode Go'],
     ['opencode', 'OpenCode (pay-as-you-go)'],
+    ['claude-code', 'Claude Code (local CLI)'],
     ['antigravity', 'Antigravity (local CLI)'],
     ['custom', 'OpenAI-compatible / local model'],
   ]
@@ -303,13 +304,13 @@ export function modelSetup(existing = null) {
     return d;
   };
   function updateLocal(value) {
-    const local = ['antigravity'].includes(value);
+    const local = ['antigravity','claude-code'].includes(value);
     form.elements.apiKey.disabled = local;
     form.elements.apiKey.classList.toggle('hidden',local);
     $('#key-label').classList.toggle('hidden',local);
     if (local) {
-      $('#key-hint').textContent = 'Uses the installed agy CLI. Sign in there first. Text only.';
-      if (!existing) form.elements.model.value = 'default';
+      $('#key-hint').textContent = value === 'claude-code' ? 'Uses your Claude Code sign-in. Run claude first. Text only.' : 'Uses the installed agy CLI. Sign in there first. Text only.';
+      if (!existing) form.elements.model.value = value === 'claude-code' ? 'sonnet' : 'default';
     }
   }
   updateLocal(provider);

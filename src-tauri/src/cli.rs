@@ -38,7 +38,7 @@ fn chunk<'a>(msg: &'a Value, session: &str) -> Option<&'a str> {
 }
 
 pub async fn generate(
-    _connection: &Connection,
+    connection: &Connection,
     system: &str,
     messages: &[ChatMessage],
     cancel: &CancellationToken,
@@ -56,14 +56,37 @@ pub async fn generate(
     )
     .to_string();
     let cwd = tempfile::tempdir().map_err(|_| fail())?;
-    let mut cmd = Command::new(std::env::var_os("ACCEL_AGY_PATH").unwrap_or_else(|| "agy".into()));
-    cmd.args([
-        "acp",
-        "--stdio",
-        "--include-default-customizations=false",
-        "--sandbox",
-        "--process-per-session",
-    ]);
+    let claude = connection.provider == "claude-code";
+    let mut cmd = if claude {
+        let mut cmd =
+            Command::new(std::env::var_os("ACCEL_CLAUDE_PATH").unwrap_or_else(|| "claude".into()));
+        cmd.args([
+            "-p",
+            "--output-format",
+            "json",
+            "--no-session-persistence",
+            "--disable-slash-commands",
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "",
+            "--model",
+            &connection.model,
+        ]);
+        cmd
+    } else {
+        let mut cmd =
+            Command::new(std::env::var_os("ACCEL_AGY_PATH").unwrap_or_else(|| "agy".into()));
+        cmd.args([
+            "acp",
+            "--stdio",
+            "--include-default-customizations=false",
+            "--sandbox",
+            "--process-per-session",
+        ]);
+        cmd
+    };
     cmd.env_clear().env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
     for key in [
         "HOME",
@@ -94,8 +117,21 @@ pub async fn generate(
         .spawn()
         .map_err(|_| fail())?;
     let mut input = child.stdin.take().ok_or_else(fail)?;
-    let output = child.stdout.take().ok_or_else(fail)?.take(4194304);
+    let mut output = child.stdout.take().ok_or_else(fail)?.take(4194304);
     let task = async {
+        if claude {
+            input
+                .write_all(format!("{system}\n\nConversation (JSON):\n{prompt}").as_bytes())
+                .await
+                .map_err(|_| fail())?;
+            drop(input);
+            let mut response = String::new();
+            output
+                .read_to_string(&mut response)
+                .await
+                .map_err(|_| fail())?;
+            return claude_result(&response);
+        }
         let mut lines = BufReader::new(output).lines();
         send(&mut input,json!({"id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"Accel","version":"0.2.0"}}})).await?;
         let mut stage = 1;
@@ -143,4 +179,23 @@ fn scoped_text() {
     let msg = json!({"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}}});
     assert_eq!(chunk(&msg, "s"), Some("hi"));
     assert_eq!(chunk(&msg, "other"), None);
+}
+
+fn claude_result(raw: &str) -> AppResult<String> {
+    let data: Value = serde_json::from_str(raw).map_err(|_| fail())?;
+    if data["is_error"] == true {
+        return Err(fail());
+    }
+    data.get("result")
+        .or_else(|| data.get("text"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(fail)
+}
+#[test]
+fn read_claude() {
+    assert_eq!(claude_result(r#"{"result":"OK"}"#).unwrap(), "OK");
+    assert!(claude_result(r#"{"result":"no","is_error":true}"#).is_err());
 }

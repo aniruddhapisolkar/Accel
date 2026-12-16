@@ -14,7 +14,8 @@ use uuid::Uuid;
 use crate::error::{AppError, AppResult};
 use crate::storage::{required_text, Connection, Storage};
 
-const PROVIDERS: [(&str, &str, &str); 7] = [
+const PROVIDERS: [(&str, &str, &str); 8] = [
+    ("claude-code", "Claude Code (local CLI)", ""),
     ("antigravity", "Antigravity (local CLI)", ""),
     ("openai", "OpenAI", "https://api.openai.com/v1"),
     ("anthropic", "Anthropic", "https://api.anthropic.com/v1"),
@@ -101,7 +102,7 @@ pub fn normalize_connection(
         return Err(AppError::bad_request("Choose a supported provider."));
     };
 
-    let local = matches!(provider, "antigravity");
+    let local = matches!(provider, "antigravity" | "claude-code");
     let api_key = match obj.get("apiKey") {
         _ if local => String::new(),
         None => previous
@@ -725,6 +726,15 @@ pub async fn discover_models(
     connection: &Connection,
     cancel: &CancellationToken,
 ) -> AppResult<Vec<ModelInfo>> {
+    if connection.provider == "claude-code" {
+        return Ok(["sonnet", "opus", "haiku"]
+            .into_iter()
+            .map(|id| ModelInfo {
+                id: id.into(),
+                name: id.into(),
+            })
+            .collect());
+    }
     if connection.provider == "antigravity" {
         return Ok(vec![ModelInfo {
             id: "default".into(),
@@ -1015,7 +1025,7 @@ async fn generate_once(
 ) -> AppResult<String> {
     let model = &connection.model;
     let _ = USAGE.try_with(|scope| scope.borrow_mut().push((0, 0)));
-    if matches!(connection.provider.as_str(), "antigravity") {
+    if matches!(connection.provider.as_str(), "antigravity" | "claude-code") {
         return crate::cli::generate(connection, system, messages, cancel).await;
     }
     let stream = opts.on_event.is_some() && !opts.test;
