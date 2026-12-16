@@ -46,6 +46,10 @@ const assets = new Map([
     [`web/fonts/${name}`, 'font/woff2'],
   ]),
   [
+    '/vendor/pele.js',
+    ['node_modules/pele/dist/pele.js', 'text/javascript; charset=utf-8'],
+  ],
+  [
     '/vendor/marked.js',
     ['node_modules/marked/lib/marked.esm.js', 'text/javascript; charset=utf-8'],
   ],

@@ -107,6 +107,7 @@ test('complete API workflow: model setup, curriculum proposal, tutor, map, expor
     '/graph.js',
     '/styles.css',
     '/workspace.css',
+    '/vendor/pele.js',
     '/vendor/katex.css',
     '/fonts/jetbrains-mono-latin-wght-normal.woff2',
     '/fonts/jetbrains-mono-latin-wght-italic.woff2',

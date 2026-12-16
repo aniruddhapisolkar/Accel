@@ -1,3 +1,4 @@
+import { render as diagram } from '/vendor/pele.js';
 import { marked } from '/vendor/marked.js';
 import DOMPurify from '/vendor/purify.js';
 import katex from '/vendor/katex.js';
@@ -131,6 +132,28 @@ export function markdown(raw, sources = [], { inline = false } = {}) {
       }
       fragment.append(node.textContent.slice(offset));
       node.replaceWith(fragment);
+    }
+  }
+  for (const code of template.content.querySelectorAll('pre > code.language-mermaid')) {
+    const block = document.createElement('div');
+    try {
+      if (code.textContent.length > 12000) throw new Error('Diagram too large');
+      const { svg } = diagram(code.textContent, {
+        fontFamily: 'sans-serif', fontSize: 16, images: false, links: false,
+      });
+      if (!svg) throw new Error('Invalid diagram');
+      block.className = 'diagram-block';
+      block.innerHTML = DOMPurify.sanitize(svg, {
+        USE_PROFILES: { svg: true },
+        FORBID_TAGS: ['style', 'foreignObject', 'image', 'a', 'use'],
+        FORBID_ATTR: ['href', 'xlink:href'],
+      });
+      if (!block.querySelector('svg')) throw new Error('Invalid SVG');
+      code.parentElement.replaceWith(block);
+    } catch {
+      block.className = 'diagram-error';
+      block.textContent = 'Could not render this diagram. Showing source.';
+      code.parentElement.before(block);
     }
   }
   const result = template.innerHTML;

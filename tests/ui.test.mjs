@@ -266,6 +266,7 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
     let code = fs.readFileSync(path.join(repo, 'web', file), 'utf8');
     if (file === 'markdown.js') {
       for (const [from, to] of [
+        ['/vendor/pele.js', 'node_modules/pele/dist/pele.js'],
         ['/vendor/marked.js', 'node_modules/marked/lib/marked.esm.js'],
         ['/vendor/purify.js', 'node_modules/dompurify/dist/purify.es.mjs'],
         ['/vendor/katex.js', 'node_modules/katex/dist/katex.mjs'],
@@ -277,6 +278,9 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
     }
     fs.writeFileSync(path.join(tmpWeb, file), code);
   }
+  const { markdown } = await import(pathToFileURL(path.join(tmpWeb, 'markdown.js')).href);
+  assert.match(markdown('```mermaid\ngraph TD; A-->B\n```'), /diagram-block.*?<svg/s);
+  assert.match(markdown('```mermaid\nbogus\n```'), /diagram-error.*bogus/s);
   await import(pathToFileURL(path.join(tmpWeb, 'app.js')).href);
   t.after(() => fs.rmSync(tmpWeb, { recursive: true, force: true }));
   await wait(() => heading('Knowledge map'), 'graph home');

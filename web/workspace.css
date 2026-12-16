@@ -1665,3 +1665,15 @@ body,
     display: none;
   }
 }
+
+.diagram-block {
+  overflow-x: auto;
+  --pele-bg: var(--paper);
+  --pele-fg: var(--text);
+  --pele-line: var(--text);
+  --pele-surface: var(--surface);
+  --pele-muted: var(--muted);
+  --pele-border: var(--border);
+}
+.diagram-block svg { display: block; margin: 1em auto; max-width: none !important; }
+.diagram-error { color: var(--muted); font-size: .85em; }

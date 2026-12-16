@@ -84,6 +84,11 @@ fn main() {
     let mut arms = Vec::new();
     let static_mappings = [
         (
+            "/vendor/pele.js",
+            "pele.js",
+            "text/javascript; charset=utf-8",
+        ),
+        (
             "/vendor/marked.js",
             "marked.js",
             "text/javascript; charset=utf-8",

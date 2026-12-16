@@ -11,6 +11,7 @@ const VENDOR_DIST_DIR = path.join(VENDOR_DIR, 'dist');
 const KATEX_FONTS_DIR = path.join(ROOT, 'node_modules', 'katex', 'dist', 'fonts');
 
 const REQUIRED_SOURCES = [
+  ['node_modules/pele/dist/pele.js', 'pele.js', 'raw'],
   ['node_modules/marked/lib/marked.esm.js', 'marked.js', 'raw'],
   ['node_modules/dompurify/dist/purify.min.js', 'purify.js', 'umd'],
   ['node_modules/katex/dist/katex.min.js', 'katex.js', 'umd'],

@@ -1437,6 +1437,7 @@ mod tests {
 
         if vendor_asset("/vendor/katex.css").is_some() {
             for v in [
+                "/vendor/pele.js",
                 "/vendor/marked.js",
                 "/vendor/purify.js",
                 "/vendor/katex.js",

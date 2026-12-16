@@ -18,7 +18,8 @@
   "dependencies": {
     "dompurify": "^3.3.0",
     "katex": "^0.19.1",
-    "marked": "^18.3.0"
+    "marked": "^18.3.0",
+    "pele": "1.13.0"
   },
   "devDependencies": {
     "jsdom": "^26.1.0"
