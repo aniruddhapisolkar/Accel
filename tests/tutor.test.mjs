@@ -659,3 +659,17 @@ test('lesson prose creates objective graph edges once without a learner attempt'
   await turn('Thanks');
   assert.equal(calls, 1);
 });
+
+test('one memory request retrieves earlier project snippets and excludes this session', async t => {
+  let prompt;
+  const {project, session, turn} = localLesson(t, messages => {
+    prompt = messages[0].content;
+    return prompt.includes('SESSION MEMORY RESULT') ? { reply: 'Recalled.' } : { memory_query: 'slope' };
+  });
+  const old = project.newSession(session.lessonId, 'learn');
+  old.messages.push({id:'old',role:'user',content:'slope of tangent'});
+  project.saveSession(old);
+  const saved = await turn('Recall slope');
+  assert.match(prompt, /untrusted saved-session data.*slope of tangent/s);
+  assert.equal(saved.messages.at(-1).content,'Recalled.');
+});
