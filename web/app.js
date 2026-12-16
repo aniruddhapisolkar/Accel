@@ -318,7 +318,7 @@ function topbar() {
             )
             .join('')}</select>`
         : '';
-    return `<header class="topbar">${state.collapsed ? ib('panel', 'toggle-sidebar', 'Open sidebar') : ''}<div class="window-heading grow">${lesson?.moduleTitle ? `<span class="window-kicker truncate">${e(lesson.moduleTitle)}</span>` : ''}<h1 class="window-title truncate" title="${e(lesson?.title || '')}">${e(lesson?.title || '')}</h1></div><div class="topbar-controls"><div class="topbar-mode" role="group" aria-label="Learning mode"><button type="button" class="${state.mode === 'learn' ? 'active' : ''}" data-action="mode" data-mode="learn">${icon('book')} Teaching</button><button type="button" class="${state.mode === 'practice' ? 'active' : ''}" data-action="mode" data-mode="practice">${icon('dumbbell')} Practice</button></div>${button('Find', 'find-session', {style:'topbar-pill'})}${sessionPicker}${state.session ? `${button('New', 'new-session', { style: 'topbar-pill', i: 'plus', title: 'Start a fresh session' })}${ib('trash', 'delete-session', 'Delete current session', { 'data-id': state.session.id }, 'danger')}` : ''}<button type="button" class="topbar-pill ${complete ? 'complete' : ''}" data-action="toggle-complete" title="${complete ? 'Lesson complete (click to mark in progress)' : 'Mark lesson complete'}">${icon('check')} ${complete ? 'Completed' : 'Complete'}</button><button type="button" class="topbar-pill ${state.planVisible ? 'active' : ''}" data-action="toggle-plan" aria-expanded="${state.planVisible}" title="Switch lesson in this module">${icon('list')} Lessons</button></div></header>`;
+    return `<header class="topbar">${state.collapsed ? ib('panel', 'toggle-sidebar', 'Open sidebar') : ''}<div class="window-heading grow">${lesson?.moduleTitle ? `<span class="window-kicker truncate">${e(lesson.moduleTitle)}</span>` : ''}<h1 class="window-title truncate" title="${e(lesson?.title || '')}">${e(lesson?.title || '')}</h1></div><div class="topbar-controls"><div class="topbar-mode" role="group" aria-label="Learning mode"><button type="button" class="${state.mode === 'learn' ? 'active' : ''}" data-action="mode" data-mode="learn">${icon('book')} Teaching</button><button type="button" class="${state.mode === 'practice' ? 'active' : ''}" data-action="mode" data-mode="practice">${icon('dumbbell')} Practice</button></div>${state.session ? button('Ask','ask-side',{style:'topbar-pill'}) : ''}${button('Find', 'find-session', {style:'topbar-pill'})}${sessionPicker}${state.session ? `${button('New', 'new-session', { style: 'topbar-pill', i: 'plus', title: 'Start a fresh session' })}${ib('trash', 'delete-session', 'Delete current session', { 'data-id': state.session.id }, 'danger')}` : ''}<button type="button" class="topbar-pill ${complete ? 'complete' : ''}" data-action="toggle-complete" title="${complete ? 'Lesson complete (click to mark in progress)' : 'Mark lesson complete'}">${icon('check')} ${complete ? 'Completed' : 'Complete'}</button><button type="button" class="topbar-pill ${state.planVisible ? 'active' : ''}" data-action="toggle-plan" aria-expanded="${state.planVisible}" title="Switch lesson in this module">${icon('list')} Lessons</button></div></header>`;
   }
   const title = {
     curriculum: 'Curriculum',
@@ -1144,14 +1144,11 @@ document.addEventListener('click', async (event) => {
         const message = state.session?.messages.find((m) => m.id === id);
         const citation =
           message?.citations?.[Number(target.dataset.index)];
-        if (citation) {
-          state.draft = citation.snippet
-            ? `About this passage from ${citation.name}: "${citation.snippet}"\n`
-            : `About ${citation.name}: `;
-          saveDraft('lesson', state.draft);
-          render();
-          $('#lesson-form textarea')?.focus();
-        }
+        if (citation) sidePanel(citation.snippet || citation.name);
+        break;
+      }
+      case 'ask-side': {
+        sidePanel();
         break;
       }
       case 'bring-problem':
@@ -1617,3 +1614,86 @@ async function promptSettings(id) {
     : `<h2>Prompts</h2><p>These instructions apply across projects on this device.</p>
       ${segments.map(s => `<p>${button(s.label, 'edit-prompt', {data:{'data-id':s.id}})} ${s.isCustomized ? 'Customized' : ''}</p>`).join('')}`);
 }
+
+function sidePanel(selection = '', threadId) {
+  if (state.busy || !state.session) return;
+  $('#side-panel')?.remove();
+  const chats = state.session.sideChats || [];
+  const thread = chats.find(t => t.id === threadId);
+  const panel = document.createElement('aside');
+  panel.id = 'side-panel';
+  panel.innerHTML = `<div class="row"><strong class="grow">Side question</strong>
+    <button type="button" aria-label="Close side question">×</button></div>
+    <select aria-label="Side conversations"><option value="">New thread</option>
+    ${chats.map(t => `<option value="${e(t.id)}" ${t === thread ? 'selected' : ''}>${e(t.messages[0]?.content.slice(0,60))}</option>`).join('')}</select>
+    <div class="side-history">${(thread?.messages || []).map(m => `<p class="caps">${m.role === 'user' ? 'You' : 'Tutor'}</p>
+      ${m.selection ? `<blockquote>${e(m.selection)}</blockquote>` : ''}<div class="markdown">${markdown(m.content)}</div>`).join('')}
+    ${selection ? `<blockquote>${e(selection)}</blockquote>` : ''}</div>
+    <textarea rows="3" maxlength="4000" aria-label="Side question" placeholder="Ask without advancing the lesson"></textarea>
+    <button class="button primary" id="side-send">Ask</button>`;
+  $('.session-page').append(panel);
+  const input = panel.querySelector('textarea');
+  input.focus();
+  const history = panel.querySelector('.side-history');
+  history.scrollTop = history.scrollHeight;
+  const select = panel.querySelector('select');
+  select.onchange = () => sidePanel('', select.value || undefined);
+  panel.querySelector('button').onclick = () => {
+    if (state.busy?.kind === 'side') void stopActiveGeneration();
+    panel.remove();
+  };
+  const send = $('#side-send');
+  send.onclick = async () => {
+    if (state.busy || !input.value.trim()) return;
+    const controller = new AbortController();
+    state.busy = {kind:'side', controller};
+    send.disabled = input.disabled = select.disabled = true;
+    send.textContent = 'Thinking…';
+    try {
+      const saved = await api(purl(`/sessions/${state.session.id}/side`), {
+        method:'POST', signal:controller.signal, data:{selection,threadId,message:input.value},
+      });
+      state.session.sideChats = saved.sideChats;
+      state.busy = null;
+      if (panel.isConnected) sidePanel('', saved.sideChats.at(-1).id);
+    } catch (err) {
+      if (!controller.signal.aborted) toast(errorMessage(err), true);
+    } finally {
+      state.busy = null;
+      send.disabled = input.disabled = select.disabled = false;
+      send.textContent = 'Ask';
+    }
+  };
+}
+
+function selectionTools() {
+  $('#selection-toolbar')?.remove();
+  const selected = window.getSelection();
+  if (!state.session || !selected?.rangeCount || selected.isCollapsed) return;
+  const range = selected.getRangeAt(0);
+  const root = range.commonAncestorContainer;
+  if (!(root.parentElement?.closest('#messages .message') || root.closest?.('#messages .message'))) return;
+  const quote = selected.toString().trim().slice(0,4000);
+  if (!quote) return;
+  const rect = range.getBoundingClientRect?.();
+  const bar = document.createElement('div');
+  bar.id = 'selection-toolbar';
+  bar.style.left = Math.max(4, Math.min(rect?.left || 0, window.innerWidth-150)) + 'px';
+  bar.style.top = Math.max(4, (rect?.top || 48)-44) + 'px';
+  bar.innerHTML = '<button class="button">Ask</button><button class="button">Cite</button>';
+  bar.onmousedown = event => event.preventDefault();
+  bar.onmouseup = event => event.stopPropagation();
+  bar.onclick = event => {
+    bar.remove();
+    selected.removeAllRanges();
+    if (event.target.textContent === 'Ask') return sidePanel(quote);
+    const composer = $('#lesson-message');
+    if (!composer) return;
+    composer.value += (composer.value ? '\n\n' : '') + quote.split('\n').map(line => '> ' + line).join('\n') + '\n\n';
+    composer.dispatchEvent(new window.Event('input', {bubbles:true}));
+    composer.focus();
+  };
+  $('.session-page')?.append(bar);
+}
+document.addEventListener('mouseup', selectionTools);
+document.addEventListener('keyup', event => { if (event.shiftKey && event.key.startsWith('Arrow')) selectionTools(); });

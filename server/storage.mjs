@@ -507,6 +507,11 @@ function validateSession(value, relative) {
     typeof value.lessonTitle !== 'string' ||
     typeof value.createdAt !== 'string' ||
     typeof value.updatedAt !== 'string' ||
+    (value.sideChats !== undefined && (!Array.isArray(value.sideChats) || value.sideChats.length > 20 ||
+      value.sideChats.some(t => !validId(t?.id) || !Array.isArray(t.messages) ||
+        t.messages.some(m => !validId(m?.id) || !['assistant','user'].includes(m.role) ||
+          typeof m.content !== 'string' || m.content.length > 12000 ||
+          (m.selection !== undefined && typeof m.selection !== 'string'))))) ||
     (value.compaction !== undefined && (!value.compaction || typeof value.compaction.summary !== 'string' ||
       value.compaction.summary.length > 12000 || !validId(value.compaction.throughMessageId) ||
       !Number.isSafeInteger(value.compaction.coveredCount) || value.compaction.coveredCount < 1)) ||

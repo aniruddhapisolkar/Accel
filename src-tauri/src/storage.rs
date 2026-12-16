@@ -190,6 +190,8 @@ pub struct Usage {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub side_chats: Vec<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction: Option<Compaction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1108,6 +1110,27 @@ fn reject_fake_png() {
 }
 
 fn validate_session(value: &Value, relative: &str) -> AppResult<()> {
+    if let Some(chats) = value.get("sideChats") {
+        let valid = chats.as_array().is_some_and(|threads| {
+            threads.len() <= 20
+                && threads.iter().all(|t| {
+                    t["id"].as_str().is_some_and(valid_id)
+                        && t["messages"].as_array().is_some_and(|ms| {
+                            ms.iter().all(|m| {
+                                m["id"].as_str().is_some_and(valid_id)
+                                    && matches!(m["role"].as_str(), Some("user" | "assistant"))
+                                    && m["content"]
+                                        .as_str()
+                                        .is_some_and(|s| s.chars().count() <= 12000)
+                                    && m.get("selection").is_none_or(Value::is_string)
+                            })
+                        })
+                })
+        });
+        if !valid {
+            return Err(AppError::bad_request("Invalid side conversation."));
+        }
+    }
     if let Some(c) = value.get("compaction") {
         let parsed: Compaction = serde_json::from_value(c.clone())
             .map_err(|_| AppError::bad_request("Invalid summary."))?;
@@ -2106,6 +2129,7 @@ impl Project {
         let lesson = self.lesson(lid)?;
         let created_at = now();
         let mut session = Session {
+            side_chats: vec![],
             compaction: None,
             usage: None,
             id: uid(),

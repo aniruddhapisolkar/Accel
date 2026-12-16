@@ -7,6 +7,7 @@ import { normalizeConnection } from '../server/models.mjs';
 import { Storage } from '../server/storage.mjs';
 import {
   extractJSON,
+  runSideQuestion,
   nodeMastery,
   repairLatexControlChars,
   runPlanner,
@@ -690,4 +691,12 @@ test('compaction preserves the transcript and summarizes only earlier messages',
   assert.match(context[0].content,/Earlier goal/);
   assert.ok(!context.slice(1).some(m=>m.content.includes('marker0')));
   assert.equal(saved.usage.calls,2);
+});
+
+test('side thread persists separately without advancing the lesson', async t => {
+  const {project, session, c} = localLesson(t, () => ({reply:'A tangent.'}));
+  const saved = await runSideQuestion(project,c,session.id,{message:'What line?',selection:'slope'});
+  assert.equal(saved.messages.length,0);
+  assert.equal(project.session(session.id).sideChats[0].messages.length,2);
+  assert.equal(project.attempts().length,0);
 });

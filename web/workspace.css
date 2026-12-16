@@ -1689,3 +1689,6 @@ body,
 .find-hit { background: #ffe497; color: #191919; }
 .find-hit.current { background: #ff9960; }
 .queued-steer { font-size: .85rem; color: var(--muted); }
+#side-panel, #selection-toolbar { position: fixed; z-index: 12; background: var(--paper); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 5px 24px #0002; }
+#side-panel { inset: 62px 12px 12px auto; width: min(380px, 95vw); padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.side-history { flex: 1; overflow: auto; overflow-wrap: anywhere; }

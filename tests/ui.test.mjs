@@ -403,6 +403,10 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
     assert.match(renderLesson(), /print\(42\).*run-code/s);
     last.question = original;
   }
+  click('[data-action="ask-side"]');
+  assert.ok($('#side-panel textarea'));
+  click('#side-panel button');
+  assert.equal($('#side-panel'), null);
   click('[data-action="find-session"]');
   fill('#session-find', 'vectors');
   assert.ok($('mark.find-hit.current'));

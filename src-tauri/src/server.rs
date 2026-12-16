@@ -1085,6 +1085,30 @@ async fn run_code(
     )
 }
 
+async fn side_question(
+    State(state): State<AppState>,
+    Path((id, item)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    into_axum_result(
+        async {
+            let payload = optional_json_body(&headers, body).await?;
+            let p = project_or_404(&state, &id)?;
+            ensure_idle(&state, p.id())?;
+            let conn = selected_connection(&state.storage)?;
+            let client = state.client.clone();
+            let p_id = p.id().to_string();
+            let session = run_operation(&state, &p_id, |cancel| async move {
+                crate::tutor::run_side_question(&client, &p, &conn, &item, &payload, &cancel).await
+            })
+            .await?;
+            ok_json(&session)
+        }
+        .await,
+    )
+}
+
 async fn run_session_turn(
     State(state): State<AppState>,
     Path((id, item)): Path<(String, String)>,
@@ -1294,6 +1318,10 @@ pub fn router(storage: Storage) -> Router {
         .route(
             "/api/projects/{id}/sessions/{item}/exchanges/{detail}",
             delete(delete_session_exchange),
+        )
+        .route(
+            "/api/projects/{id}/sessions/{item}/side",
+            post(side_question),
         )
         .route("/api/projects/{id}/sessions/{item}/run", post(run_code))
         .route(

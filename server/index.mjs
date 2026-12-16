@@ -21,7 +21,7 @@ import {
   normalizeConnection,
   selectedConnection,
 } from './models.mjs';
-import { promptDefaults, applyProposal, runPlanner, runTutor } from './tutor.mjs';
+import { runSideQuestion, promptDefaults, applyProposal, runPlanner, runTutor } from './tutor.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const MAX_BODY = 32 * 1024 * 1024,
@@ -392,6 +392,10 @@ export function createApp({ storage = new Storage() } = {}) {
       if (section === 'generated' && item && !action && method === 'DELETE') {
         p.deleteGenerated(item);
         return json(res, p.snapshot());
+      }
+      if (section === 'sessions' && item && action === 'side' && method === 'POST') {
+        const c = selectedConnection(storage);
+        return json(res, await operation(p, res, signal => runSideQuestion(p, c, item, payload, signal)));
       }
       if (section === 'sessions' && item && action === 'run' && method === 'POST') {
         if (!req.headers.origin || req.headers['x-accel-run'] !== 'local')
