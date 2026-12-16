@@ -6,6 +6,7 @@ mod runner;
 pub mod search;
 pub mod server;
 pub mod storage;
+mod subscriptions;
 pub mod tutor;
 
 use std::env;

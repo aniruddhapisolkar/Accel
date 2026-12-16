@@ -283,6 +283,8 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
     }
     fs.writeFileSync(path.join(tmpWeb, file), code);
   }
+  // Pele can estimate label widths without native canvas support in JSDOM.
+  w.HTMLCanvasElement.prototype.getContext = () => null;
   const { markdown } = await import(pathToFileURL(path.join(tmpWeb, 'markdown.js')).href);
   assert.match(markdown('```mermaid\ngraph TD; A-->B\n```'), /diagram-block.*?<svg/s);
   assert.match(markdown('```mermaid\nbogus\n```'), /diagram-error.*bogus/s);
@@ -512,6 +514,25 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
       $('.window-title')?.textContent === 'Span' && $('.question-dock'),
     'Practice 10 session started without manual picking',
   );
+
+  releaseReply = null;
+  holdReply = true;
+  fill('#lesson-message', 'First held turn');
+  submit('#lesson-form');
+  await wait(() => releaseReply, 'hold practice response');
+  fill('#lesson-message', 'Queued practice follow-up');
+  submit('#lesson-form');
+  assert.equal($('#lesson-message').value, '');
+  assert.match($('.queued-steer').textContent, /Queued practice follow-up/);
+  releaseReply();
+  await wait(() => $('.question-dock') && $('#messages').textContent.includes('Queued practice follow-up'), 'automatic queue drain');
+  assert.equal($('.queued-steer'), null);
+  click('[data-action="ask-side"]');
+  fill('#side-panel textarea', 'Can you clarify?');
+  click('#side-send');
+  await wait(() => $('.side-history')?.textContent.includes('Can you clarify?'), 'side chat reply');
+  assert.ok(!$('#messages').textContent.includes('Can you clarify?'));
+  click('#side-panel button');
 
   // Attach-files opens a checklist popover above the paperclip, not a modal.
   click('[data-action="choose-materials"]');

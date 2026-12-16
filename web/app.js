@@ -993,6 +993,18 @@ document.addEventListener('click', async (event) => {
       case 'models':
         modelDialog();
         break;
+      case 'subscriptions':
+        await subscriptionPage();
+        break;
+      case 'login-subscription':
+        await startSignIn(id);
+        break;
+      case 'cancel-subscription':
+      case 'disconnect-subscription':
+        await api('/api/subscriptions/' + id + (action === 'cancel-subscription' ? '/cancel' : ''),
+          {method:action === 'cancel-subscription' ? 'POST' : 'DELETE'});
+        await subscriptionPage();
+        break;
       case 'save-search':
       case 'remove-search':
       case 'search-settings': {
@@ -1504,25 +1516,39 @@ boot();
 
 function openPad() {
   const question = activeQuestion();
-  showDialog('Show your work', `<canvas id="pad" aria-label="Drawing pad"></canvas>`,
-    ['Pen', 'Eraser', 'Undo', 'Clear', 'Insert'].map(name =>
-      `<button type="button" class="button" id="pad-${name}">${name}</button>`).join(''), true);
+  showDialog(
+    'Show your work',
+    `<canvas id="pad" aria-label="Drawing pad"></canvas>`,
+    ['Pen', 'Eraser', 'Undo', 'Clear', 'Insert']
+      .map(
+        (name) =>
+          `<button type="button" class="button" id="pad-${name}">${name}</button>`,
+      )
+      .join(''),
+    true,
+  );
   const canvas = $('#pad');
   const scale = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.min(1600, Math.round((canvas.clientWidth || 640) * scale));
+  canvas.width = Math.min(
+    1600,
+    Math.round((canvas.clientWidth || 640) * scale),
+  );
   canvas.height = Math.round(canvas.width * 0.55);
-  let erasing = false, pointer = null;
+  let erasing = false,
+    pointer = null;
   const history = [];
-  const save = ctx => {
+  const save = (ctx) => {
     if (history.length >= 20) history.shift();
     history.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
   };
-  const point = event => {
+  const point = (event) => {
     const rect = canvas.getBoundingClientRect();
-    return [(event.clientX - rect.left) * canvas.width / rect.width,
-      (event.clientY - rect.top) * canvas.height / rect.height];
+    return [
+      ((event.clientX - rect.left) * canvas.width) / rect.width,
+      ((event.clientY - rect.top) * canvas.height) / rect.height,
+    ];
   };
-  canvas.onpointerdown = event => {
+  canvas.onpointerdown = (event) => {
     if (pointer !== null) return;
     const ctx = canvas.getContext('2d');
     save(ctx);
@@ -1535,17 +1561,24 @@ function openPad() {
     ctx.moveTo(...point(event));
     canvas.onpointermove(event);
   };
-  canvas.onpointermove = event => {
+  canvas.onpointermove = (event) => {
     if (event.pointerId !== pointer) return;
     const ctx = canvas.getContext('2d');
     ctx.lineTo(...point(event));
     ctx.stroke();
   };
-  canvas.onlostpointercapture = () => { pointer = null; };
-  $('#pad-Pen').onclick = () => { erasing = false; };
-  $('#pad-Eraser').onclick = () => { erasing = true; };
+  canvas.onlostpointercapture = () => {
+    pointer = null;
+  };
+  $('#pad-Pen').onclick = () => {
+    erasing = false;
+  };
+  $('#pad-Eraser').onclick = () => {
+    erasing = true;
+  };
   $('#pad-Undo').onclick = () => {
-    if (history.length) canvas.getContext('2d').putImageData(history.pop(), 0, 0);
+    if (history.length)
+      canvas.getContext('2d').putImageData(history.pop(), 0, 0);
   };
   $('#pad-Clear').onclick = () => {
     const ctx = canvas.getContext('2d');
@@ -1570,7 +1603,8 @@ function openFind() {
   $('.session-page').append(bar);
   const input = bar.querySelector('input');
   const [prev, next, close] = bar.querySelectorAll('button');
-  let hits = [], index = -1;
+  let hits = [],
+    index = -1;
   function clear() {
     for (const hit of hits) {
       const parent = hit.parentNode;
@@ -1585,72 +1619,96 @@ function openFind() {
     index = hits.length ? (index + step + hits.length) % hits.length : -1;
     hits[index]?.classList.add('current');
     hits[index]?.scrollIntoView?.({ block: 'center' });
-    bar.querySelector('output').textContent = `${index+1}/${hits.length}`;
+    bar.querySelector('output').textContent = `${index + 1}/${hits.length}`;
   }
   input.oninput = () => {
     clear();
     const term = input.value.toLowerCase();
-    if (term) for (const message of $$('#messages .message')) {
-      const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT);
-      const nodes = [];
-      while (walker.nextNode()) nodes.push(walker.currentNode);
-      for (const node of nodes) {
-        if (node.parentElement.closest('.message-actions,button,script,style,iframe,svg,math')) continue;
-        const text = node.data.toLowerCase();
-        const fragment = document.createDocumentFragment();
-        let from = 0;
-        for (let at = text.indexOf(term); at >= 0; at = text.indexOf(term, from)) {
-          const mark = document.createElement('mark');
-          mark.className = 'find-hit';
-          mark.textContent = node.data.slice(at, at + term.length);
-          fragment.append(node.data.slice(from, at), mark);
-          from = at + term.length;
-          hits.push(mark);
-        }
-        if (from) {
-          fragment.append(node.data.slice(from));
-          node.replaceWith(fragment);
+    if (term)
+      for (const message of $$('#messages .message')) {
+        const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        while (walker.nextNode()) nodes.push(walker.currentNode);
+        for (const node of nodes) {
+          if (
+            node.parentElement.closest(
+              '.message-actions,button,script,style,iframe,svg,math',
+            )
+          )
+            continue;
+          const text = node.data.toLowerCase();
+          const fragment = document.createDocumentFragment();
+          let from = 0;
+          for (
+            let at = text.indexOf(term);
+            at >= 0;
+            at = text.indexOf(term, from)
+          ) {
+            const mark = document.createElement('mark');
+            mark.className = 'find-hit';
+            mark.textContent = node.data.slice(at, at + term.length);
+            fragment.append(node.data.slice(from, at), mark);
+            from = at + term.length;
+            hits.push(mark);
+          }
+          if (from) {
+            fragment.append(node.data.slice(from));
+            node.replaceWith(fragment);
+          }
         }
       }
-    }
     move(1);
   };
   prev.onclick = () => move(-1);
   next.onclick = () => move(1);
-  close.onclick = () => { clear(); bar.remove(); };
-  bar.onkeydown = event => {
+  close.onclick = () => {
+    clear();
+    bar.remove();
+  };
+  bar.onkeydown = (event) => {
     event.stopPropagation();
     if (event.key === 'Escape') close.click();
-    if (event.key === 'Enter') { event.preventDefault(); move(event.shiftKey ? -1 : 1); }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      move(event.shiftKey ? -1 : 1);
+    }
   };
   input.focus();
 }
 
 async function promptSettings(id) {
-  const {segments} = await api('/api/prompts');
-  const segment = segments.find(s => s.id === id);
+  const { segments } = await api('/api/prompts');
+  const segment = segments.find((s) => s.id === id);
   const data = { 'data-id': id };
-  showSettings('prompts', segment ? `<h2>${e(id)}</h2>
+  showSettings(
+    'prompts',
+    segment
+      ? `<h2>${e(id)}</h2>
     <p>Changes apply to future turns. Preserve JSON formats and the {{adaptive}} placeholder where used.</p>
     <textarea id="prompt-text" rows="20" maxlength="100000" style="width:100%">${e(segment.text)}</textarea>
-    <div class="row">${button('Save','save-prompt',{data,style:'primary'})}${button('Reset to default','reset-prompt',{data})}${button('Cancel','settings-prompts')}</div>`
-    : `<h2>Prompts</h2><p>These instructions apply across projects on this device.</p>
-      ${segments.map(s => `<p>${button(s.label, 'edit-prompt', {data:{'data-id':s.id}})} ${s.isCustomized ? 'Customized' : ''}</p>`).join('')}`);
+    <div class="row">${button('Save', 'save-prompt', { data, style: 'primary' })}${button('Reset to default', 'reset-prompt', { data })}${button('Cancel', 'settings-prompts')}</div>`
+      : `<h2>Prompts</h2><p>These instructions apply across projects on this device.</p>
+      ${segments.map((s) => `<p>${button(s.label, 'edit-prompt', { data: { 'data-id': s.id } })} ${s.isCustomized ? 'Customized' : ''}</p>`).join('')}`,
+  );
 }
 
 function sidePanel(selection = '', threadId) {
   if (state.busy || !state.session) return;
   $('#side-panel')?.remove();
   const chats = state.session.sideChats || [];
-  const thread = chats.find(t => t.id === threadId);
+  const thread = chats.find((t) => t.id === threadId);
   const panel = document.createElement('aside');
   panel.id = 'side-panel';
   panel.innerHTML = `<div class="row"><strong class="grow">Side question</strong>
     <button type="button" aria-label="Close side question">×</button></div>
     <select aria-label="Side conversations"><option value="">New thread</option>
-    ${chats.map(t => `<option value="${e(t.id)}" ${t === thread ? 'selected' : ''}>${e(t.messages[0]?.content.slice(0,60))}</option>`).join('')}</select>
-    <div class="side-history">${(thread?.messages || []).map(m => `<p class="caps">${m.role === 'user' ? 'You' : 'Tutor'}</p>
-      ${m.selection ? `<blockquote>${e(m.selection)}</blockquote>` : ''}<div class="markdown">${markdown(m.content)}</div>`).join('')}
+    ${chats.map((t) => `<option value="${e(t.id)}" ${t === thread ? 'selected' : ''}>${e(t.messages[0]?.content.slice(0, 60))}</option>`).join('')}</select>
+    <div class="side-history">${(thread?.messages || [])
+      .map(
+        (m) => `<p class="caps">${m.role === 'user' ? 'You' : 'Tutor'}</p>
+      ${m.selection ? `<blockquote>${e(m.selection)}</blockquote>` : ''}<div class="markdown">${markdown(m.content)}</div>`,
+      )
+      .join('')}
     ${selection ? `<blockquote>${e(selection)}</blockquote>` : ''}</div>
     <textarea rows="3" maxlength="4000" aria-label="Side question" placeholder="Ask without advancing the lesson"></textarea>
     <button class="button primary" id="side-send">Ask</button>`;
@@ -1669,12 +1727,14 @@ function sidePanel(selection = '', threadId) {
   send.onclick = async () => {
     if (state.busy || !input.value.trim()) return;
     const controller = new AbortController();
-    state.busy = {kind:'side', controller};
+    state.busy = { kind: 'side', controller };
     send.disabled = input.disabled = select.disabled = true;
     send.textContent = 'Thinking…';
     try {
       const saved = await api(purl(`/sessions/${state.session.id}/side`), {
-        method:'POST', signal:controller.signal, data:{selection,threadId,message:input.value},
+        method: 'POST',
+        signal: controller.signal,
+        data: { selection, threadId, message: input.value },
       });
       state.session.sideChats = saved.sideChats;
       state.busy = null;
@@ -1695,28 +1755,85 @@ function selectionTools() {
   if (!state.session || !selected?.rangeCount || selected.isCollapsed) return;
   const range = selected.getRangeAt(0);
   const root = range.commonAncestorContainer;
-  if (!(root.parentElement?.closest('#messages .message') || root.closest?.('#messages .message'))) return;
-  const quote = selected.toString().trim().slice(0,4000);
+  if (
+    !(
+      root.parentElement?.closest('#messages .message') ||
+      root.closest?.('#messages .message')
+    )
+  )
+    return;
+  const quote = selected.toString().trim().slice(0, 4000);
   if (!quote) return;
   const rect = range.getBoundingClientRect?.();
   const bar = document.createElement('div');
   bar.id = 'selection-toolbar';
-  bar.style.left = Math.max(4, Math.min(rect?.left || 0, window.innerWidth-150)) + 'px';
-  bar.style.top = Math.max(4, (rect?.top || 48)-44) + 'px';
-  bar.innerHTML = '<button class="button">Ask</button><button class="button">Cite</button>';
-  bar.onmousedown = event => event.preventDefault();
-  bar.onmouseup = event => event.stopPropagation();
-  bar.onclick = event => {
+  bar.style.left =
+    Math.max(4, Math.min(rect?.left || 0, window.innerWidth - 150)) + 'px';
+  bar.style.top = Math.max(4, (rect?.top || 48) - 44) + 'px';
+  bar.innerHTML =
+    '<button class="button">Ask</button><button class="button">Cite</button>';
+  bar.onmousedown = (event) => event.preventDefault();
+  bar.onmouseup = (event) => event.stopPropagation();
+  bar.onclick = (event) => {
     bar.remove();
     selected.removeAllRanges();
     if (event.target.textContent === 'Ask') return sidePanel(quote);
     const composer = $('#lesson-message');
     if (!composer) return;
-    composer.value += (composer.value ? '\n\n' : '') + quote.split('\n').map(line => '> ' + line).join('\n') + '\n\n';
-    composer.dispatchEvent(new window.Event('input', {bubbles:true}));
+    composer.value +=
+      (composer.value ? '\n\n' : '') +
+      quote
+        .split('\n')
+        .map((line) => '> ' + line)
+        .join('\n') +
+      '\n\n';
+    composer.dispatchEvent(new window.Event('input', { bubbles: true }));
     composer.focus();
   };
   $('.session-page')?.append(bar);
 }
 document.addEventListener('mouseup', selectionTools);
-document.addEventListener('keyup', event => { if (event.shiftKey && event.key.startsWith('Arrow')) selectionTools(); });
+document.addEventListener('keyup', (event) => {
+  if (event.shiftKey && event.key.startsWith('Arrow')) selectionTools();
+});
+
+const subscriptionNames = {
+  chatgpt: 'ChatGPT',
+  copilot: 'GitHub Copilot',
+  grok: 'Grok',
+};
+async function subscriptionPage() {
+  const rows = await Promise.all(
+    Object.entries(subscriptionNames).map(async ([id, name]) => {
+      const { connected } = await api('/api/subscriptions/' + id + '/status');
+      return `<div class="row"><h3 class="grow">${name}</h3>${connected ? 'Connected' : ''}
+      ${button(connected ? 'Disconnect' : 'Sign in', connected ? 'disconnect-subscription' : 'login-subscription', { data: { 'data-id': id } })}</div>`;
+    }),
+  );
+  showSettings(
+    'subscriptions',
+    `<h2>Subscriptions</h2><p>Sign in here, then choose the matching subscription under Providers. These connections never switch to an API key.</p>${rows.join('')}${button('Providers', 'models')}`,
+  );
+}
+
+async function startSignIn(id) {
+  const path = '/api/subscriptions/' + id;
+  const login = await api(path + '/login', { method: 'POST' });
+  showSettings(
+    'subscriptions',
+    `<h2>Sign in to ${e(subscriptionNames[id])}</h2>
+    <p>Enter this code in your browser. Keep this page open while you sign in.</p>
+    <h3 id="device-code">${e(login.userCode)}</h3>
+    <p><a href="${e(login.verificationUri)}" target="_blank" rel="noopener noreferrer">Open sign-in page</a></p>
+    ${button('Cancel', 'cancel-subscription', { data: { 'data-id': id } })}`,
+  );
+  const code = $('#device-code');
+  while (code?.isConnected) {
+    await new Promise((resolve) => setTimeout(resolve, login.interval * 1000));
+    if (!code.isConnected) return;
+    const status = await api(
+      path + '/status?attemptId=' + encodeURIComponent(login.attemptId),
+    );
+    if (status.connected && code.isConnected) return subscriptionPage();
+  }
+}

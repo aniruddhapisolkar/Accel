@@ -248,7 +248,7 @@ export async function turn(message, draftText = message, opts = {}) {
         handlers.hashLocation();
       }
     }
-    if (!adoptedSaved && state.queued.length) {
+    if (!adoptedSaved && (state.queued.length || state.draft)) {
       draftText = [draftText, ...state.queued.map(item => item.draftText), state.draft].filter(Boolean).join('\n');
       state.queued = [];
     }
@@ -362,14 +362,6 @@ export function bringProblemDialog() {
 }
 
 export async function startTopic(raw) {
-  if (state.busy?.kind === 'session' && activeModel() && message.trim()) {
-    state.queued.push({ id: crypto.randomUUID(), message, draftText, opts });
-    state.draft = '';
-    saveDraft('lesson', '');
-    handlers.render();
-    $('#lesson-message')?.focus();
-    return;
-  }
   if (state.busy) {
     toast('Still working on the last reply. Wait for it or press Stop.', true);
     return;

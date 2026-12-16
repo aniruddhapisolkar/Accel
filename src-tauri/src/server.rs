@@ -56,6 +56,7 @@ const FONT_ITALIC: &[u8] = include_bytes!("../../web/fonts/jetbrains-mono-latin-
 
 #[derive(Clone)]
 pub struct AppState {
+    pub accounts: crate::subscriptions::Accounts,
     pub storage: Storage,
     pub client: reqwest::Client,
     pub running: Arc<Mutex<HashMap<String, (u64, CancellationToken)>>>,
@@ -71,6 +72,7 @@ impl AppState {
         Self {
             storage,
             client,
+            accounts: Default::default(),
             running: Arc::new(Mutex::new(HashMap::new())),
             next_op: Arc::new(AtomicU64::new(1)),
         }
@@ -536,6 +538,45 @@ async fn api_not_found() -> Response {
 
 // --- Connection endpoints ---
 
+async fn subscription(
+    State(state): State<AppState>,
+    Path((provider, action)): Path<(String, String)>,
+    Query(params): Query<HashMap<String, String>>,
+    method: Method,
+) -> Response {
+    if !matches!(
+        (method, action.as_str()),
+        (Method::GET, "status") | (Method::POST, "cancel" | "login")
+    ) {
+        return error_response(AppError::bad_request("Unknown subscription action."));
+    }
+    into_axum_result(
+        state
+            .accounts
+            .action(
+                &state.storage,
+                &state.client,
+                &provider,
+                &action,
+                params.get("attemptId").map(String::as_str),
+            )
+            .await
+            .and_then(|v| ok_json(&v)),
+    )
+}
+async fn disconnect_subscription(
+    State(state): State<AppState>,
+    Path(provider): Path<String>,
+) -> Response {
+    into_axum_result(
+        state
+            .accounts
+            .action(&state.storage, &state.client, &provider, "disconnect", None)
+            .await
+            .and_then(|v| ok_json(&v)),
+    )
+}
+
 async fn search_settings(
     State(state): State<AppState>,
     method: Method,
@@ -644,7 +685,14 @@ async fn discover_connection_models(
                 .get("id")
                 .and_then(|v| v.as_str())
                 .and_then(|id| settings.connections.iter().find(|c| c.id == id));
-            let conn = normalize_connection(&value, prev, false)?;
+            let conn = state
+                .accounts
+                .authorize(
+                    &state.storage,
+                    &state.client,
+                    normalize_connection(&value, prev, false)?,
+                )
+                .await?;
             let cancel = CancellationToken::new();
             let models = discover_models(&state.client, &conn, &cancel).await?;
             ok_json(&json!({ "models": models }))
@@ -823,7 +871,14 @@ async fn post_planner(
             let payload = optional_json_body(&headers, body).await?;
             let p = project_or_404(&state, &id)?;
             ensure_idle(&state, p.id())?;
-            let conn = selected_connection(&state.storage)?;
+            let conn = state
+                .accounts
+                .authorize(
+                    &state.storage,
+                    &state.client,
+                    selected_connection(&state.storage)?,
+                )
+                .await?;
             let message = payload.get("message").and_then(|v| v.as_str());
             let web_search = payload
                 .get("webSearch")
@@ -1172,7 +1227,14 @@ async fn side_question(
             let payload = optional_json_body(&headers, body).await?;
             let p = project_or_404(&state, &id)?;
             ensure_idle(&state, p.id())?;
-            let conn = selected_connection(&state.storage)?;
+            let conn = state
+                .accounts
+                .authorize(
+                    &state.storage,
+                    &state.client,
+                    selected_connection(&state.storage)?,
+                )
+                .await?;
             let client = state.client.clone();
             let p_id = p.id().to_string();
             let session = run_operation(&state, &p_id, |cancel| async move {
@@ -1196,7 +1258,14 @@ async fn run_session_turn(
             let payload = optional_json_body(&headers, body).await?;
             let p = project_or_404(&state, &id)?;
             ensure_idle(&state, p.id())?;
-            let conn = selected_connection(&state.storage)?;
+            let conn = state
+                .accounts
+                .authorize(
+                    &state.storage,
+                    &state.client,
+                    selected_connection(&state.storage)?,
+                )
+                .await?;
             let client = state.client.clone();
             let p_id = p.id().to_string();
             if wants_stream(&headers, &payload) {
@@ -1345,6 +1414,14 @@ pub fn router(storage: Storage) -> Router {
             get(search_settings)
                 .put(search_settings)
                 .delete(search_settings),
+        )
+        .route(
+            "/api/subscriptions/{provider}/{action}",
+            get(subscription).post(subscription),
+        )
+        .route(
+            "/api/subscriptions/{provider}",
+            delete(disconnect_subscription),
         )
         .route("/api/prompts", get(list_prompts))
         .route("/api/prompts/{id}", put(save_prompt).delete(save_prompt))

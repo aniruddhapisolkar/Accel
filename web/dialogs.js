@@ -50,7 +50,7 @@ export function showSettings(section, body) {
 
 export function settingsPage() {
   const section = state.settingsSection;
-  return `<main class="page"><div class="settings-layout"><nav class="settings-rail" aria-label="Settings sections"><button class="settings-nav ${section === 'providers' ? 'active' : ''}" data-action="models">${icon('key')} Providers</button><button class="settings-nav ${section === 'prompts' ? 'active' : ''}" data-action="settings-prompts">Prompts</button><button class="settings-nav ${section === 'search' ? 'active' : ''}" data-action="search-settings">Web search</button>${state.project ? `<button class="settings-nav ${section === 'data' ? 'active' : ''}" data-action="settings-data">${icon('data')} Data &amp; export</button>` : ''}</nav><section class="settings-content">${state.settingsBody || providersBody()}</section></div></main>`;
+  return `<main class="page"><div class="settings-layout"><nav class="settings-rail" aria-label="Settings sections"><button class="settings-nav ${section === 'providers' ? 'active' : ''}" data-action="models">${icon('key')} Providers</button><button class="settings-nav ${section === 'subscriptions' ? 'active' : ''}" data-action="subscriptions">Subscriptions</button><button class="settings-nav ${section === 'prompts' ? 'active' : ''}" data-action="settings-prompts">Prompts</button><button class="settings-nav ${section === 'search' ? 'active' : ''}" data-action="search-settings">Web search</button>${state.project ? `<button class="settings-nav ${section === 'data' ? 'active' : ''}" data-action="settings-data">${icon('data')} Data &amp; export</button>` : ''}</nav><section class="settings-content">${state.settingsBody || providersBody()}</section></div></main>`;
 }
 
 export function formDialog(
@@ -280,6 +280,9 @@ export function modelSetup(existing = null) {
     ['opencode-go', 'OpenCode Go'],
     ['opencode', 'OpenCode (pay-as-you-go)'],
     ['claude-code', 'Claude Code (local CLI)'],
+    ['chatgpt', 'ChatGPT subscription'],
+    ['copilot', 'GitHub Copilot'],
+    ['grok', 'Grok subscription'],
     ['antigravity', 'Antigravity (local CLI)'],
     ['custom', 'OpenAI-compatible / local model'],
   ]
@@ -304,10 +307,14 @@ export function modelSetup(existing = null) {
     return d;
   };
   function updateLocal(value) {
-    const local = ['antigravity','claude-code'].includes(value);
+    const local = ['antigravity','claude-code','chatgpt','copilot','grok'].includes(value);
     form.elements.apiKey.disabled = local;
     form.elements.apiKey.classList.toggle('hidden',local);
     $('#key-label').classList.toggle('hidden',local);
+    if (['chatgpt','copilot','grok'].includes(value)) {
+      $('#key-hint').textContent = 'Sign in under Subscriptions first. This connection uses your subscription only.';
+      return;
+    }
     if (local) {
       $('#key-hint').textContent = value === 'claude-code' ? 'Uses your Claude Code sign-in. Run claude first. Text only.' : 'Uses the installed agy CLI. Sign in there first. Text only.';
       if (!existing) form.elements.model.value = value === 'claude-code' ? 'sonnet' : 'default';

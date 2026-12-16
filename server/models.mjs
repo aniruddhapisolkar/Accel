@@ -16,7 +16,9 @@ import { AppError, requiredText } from './storage.mjs';
 
 import { localModel } from './cli.mjs';
 const localProviders = new Set(['antigravity','claude-code']);
+import { accountId, authorize, copilotHeaders, subscriptions } from './subscriptions.mjs';
 const PROVIDERS = {
+  ...subscriptions,
   'claude-code': {name:'Claude Code (local CLI)',url:''},
   antigravity: {name:'Antigravity (local CLI)',url:''},
   openai: { name: 'OpenAI', url: 'https://api.openai.com/v1' },
@@ -43,11 +45,11 @@ export function normalizeConnection(input, previous = null, needModel = true) {
   if (!input || !Object.hasOwn(PROVIDERS, input.provider))
     throw new AppError('Choose a supported provider.');
   const provider = input.provider;
-  const rawKey = localProviders.has(provider) ? null : input.apiKey === undefined ? previous?.apiKey : input.apiKey;
+  const rawKey = (localProviders.has(provider) || Object.hasOwn(subscriptions,provider)) ? null : input.apiKey === undefined ? previous?.apiKey : input.apiKey;
   const apiKey = typeof rawKey === 'string' ? rawKey.trim() : '';
   if (apiKey.length > 12000 || /[^\x20-\x7e]/.test(apiKey))
     throw new AppError('Invalid API key.');
-  if (!localProviders.has(provider) && provider !== 'custom' && !apiKey)
+  if (!Object.hasOwn(subscriptions,provider) && !localProviders.has(provider) && provider !== 'custom' && !apiKey)
     throw new AppError('Enter your API key.');
   let baseUrl = PROVIDERS[provider].url;
   if (provider === 'custom') {
@@ -127,6 +129,9 @@ function requestHeaders(c, conversationId) {
     h['anthropic-version'] = '2023-06-01';
   } else if (c.provider === 'google') h['x-goog-api-key'] = c.apiKey;
   else if (c.apiKey) h.authorization = `Bearer ${c.apiKey}`;
+  if (c.provider === 'copilot') Object.assign(h,copilotHeaders);
+  if (c.provider === 'chatgpt') Object.assign(h,{'chatgpt-account-id':accountId(c.apiKey),
+    'OpenAI-Beta':'responses=experimental',accept:'text/event-stream'});
   if (isOpenCode(c)) {
     h['user-agent'] = 'accel/0.2.0';
     // Opaque, stable within this connection and conversation; no learner data
@@ -198,6 +203,10 @@ async function readStreamIdle(reader, signal, idleMs) {
 }
 
 function extractDeltaFromSSE(provider, payload) {
+  if (provider === 'chatgpt') {
+    if (['error','response.failed','response.incomplete'].includes(payload.type)) throw new AppError('Subscription response failed.',502);
+    return payload.type === 'response.output_text.delta' ? payload.delta || '' : '';
+  }
   if (!payload || typeof payload !== 'object') return '';
   if (provider === 'anthropic') {
     if (payload.type === 'error') {
@@ -282,6 +291,14 @@ async function readSSEAnswer(c, response, { signal, timeout, onDelta }) {
       account(parsed);
     } catch {
       return false;
+    }
+    if (c.provider === 'chatgpt' && parsed.type === 'response.completed') {
+      account(parsed.response);
+      if (!full) {
+        full = (parsed.response?.output || []).flatMap(o=>o.content || []).filter(b=>b.type === 'output_text').map(b=>b.text).join('');
+        if (full) onDelta?.(full);
+      }
+      return true;
     }
     const piece = extractDeltaFromSSE(c.provider, parsed);
     if (piece) {
@@ -432,6 +449,15 @@ async function request(
   }
 }
 export async function discoverModels(connection, signal) {
+  if (Object.hasOwn(subscriptions,connection.provider)) {
+    const fallback = subscriptions[connection.provider].models.map(id=>({id,name:id}));
+    if (connection.provider === 'chatgpt') return fallback;
+    try {
+      const result = await request(connection,'/models',{signal,timeout:20000});
+      const models = result.data.filter(m=>typeof m.id === 'string' && m.model_picker_enabled !== false && (!m.policy || m.policy.state === 'enabled')).map(m=>({id:m.id,name:m.name || m.id}));
+      return models.length ? models : fallback;
+    } catch (error) { if (signal?.aborted) throw error; return fallback; }
+  }
   if (connection.provider === 'claude-code') return ['sonnet','opus','haiku'].map(id => ({id,name:id}));
   if (connection.provider === 'antigravity') return [{id:'default',name:'Antigravity default'}];
   let data;
@@ -531,7 +557,14 @@ async function generateOnce(
   const model = connection.model;
   const stream = Boolean(onDelta) && !test;
   let result;
-  if (connection.provider === 'anthropic') {
+  if (connection.provider === 'chatgpt') {
+    const input = [{role:'developer',content:system}, ...messages.map(m=>({
+      role:m.role,content:m.attachments?.length ? [{type:'input_text',text:m.content},
+        ...m.attachments.map(a=>({type:'input_image',image_url:`data:${a.mime};base64,${a.data}`}))] : m.content,
+    }))];
+    result = await request(connection,'/responses',{signal,timeout:180000,onDelta:onDelta || (()=>{}),onReset,
+      body:{model,store:false,stream:true,input,include:['reasoning.encrypted_content']}});
+  } else if (connection.provider === 'anthropic') {
     result = await request(connection, '/messages', {
       signal,
       onDelta: stream ? onDelta : undefined,
@@ -634,9 +667,10 @@ export async function connect(storage, input, signal) {
     : null;
   if (input.id && !previous) throw new AppError('Connection not found.', 404);
   const c = normalizeConnection(input, previous);
+  const authorized = await authorize(storage,c);
   if (input.test !== false)
     await generate(
-      c,
+      authorized,
       'You are testing a connection. Reply with OK.',
       [{ role: 'user', content: 'Say OK.' }],
       { signal, test: true },

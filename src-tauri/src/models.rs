@@ -14,7 +14,18 @@ use uuid::Uuid;
 use crate::error::{AppError, AppResult};
 use crate::storage::{required_text, Connection, Storage};
 
-const PROVIDERS: [(&str, &str, &str); 8] = [
+const PROVIDERS: [(&str, &str, &str); 11] = [
+    (
+        "chatgpt",
+        "ChatGPT subscription",
+        "https://chatgpt.com/backend-api/codex",
+    ),
+    (
+        "copilot",
+        "GitHub Copilot",
+        "https://api.individual.githubcopilot.com",
+    ),
+    ("grok", "Grok subscription", "https://api.x.ai/v1"),
     ("claude-code", "Claude Code (local CLI)", ""),
     ("antigravity", "Antigravity (local CLI)", ""),
     ("openai", "OpenAI", "https://api.openai.com/v1"),
@@ -102,7 +113,10 @@ pub fn normalize_connection(
         return Err(AppError::bad_request("Choose a supported provider."));
     };
 
-    let local = matches!(provider, "antigravity" | "claude-code");
+    let local = matches!(
+        provider,
+        "antigravity" | "claude-code" | "chatgpt" | "copilot" | "grok"
+    );
     let api_key = match obj.get("apiKey") {
         _ if local => String::new(),
         None => previous
@@ -260,6 +274,34 @@ fn request_headers(c: &Connection, conversation_id: Option<&str>) -> AppResult<H
         );
     }
 
+    if c.provider == "copilot" {
+        headers.insert(
+            USER_AGENT,
+            HeaderValue::from_static("GitHubCopilotChat/0.35.0"),
+        );
+        headers.insert("editor-version", HeaderValue::from_static("vscode/1.107.0"));
+        headers.insert(
+            "editor-plugin-version",
+            HeaderValue::from_static("copilot-chat/0.35.0"),
+        );
+        headers.insert(
+            "copilot-integration-id",
+            HeaderValue::from_static("vscode-chat"),
+        );
+    }
+    if c.provider == "chatgpt" {
+        let id = crate::subscriptions::account_id(&c.api_key)?;
+        headers.insert(
+            "chatgpt-account-id",
+            HeaderValue::from_str(&id)
+                .map_err(|_| AppError::bad_request("Invalid subscription."))?,
+        );
+        headers.insert(
+            "openai-beta",
+            HeaderValue::from_static("responses=experimental"),
+        );
+        headers.insert("accept", HeaderValue::from_static("text/event-stream"));
+    }
     if is_opencode(c) {
         headers.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE));
         // Opaque, stable within this connection and conversation; no learner data
@@ -319,6 +361,17 @@ fn redact_api_key(c: &Connection, mut message: String) -> String {
 }
 
 fn extract_delta_from_sse(provider: &str, payload: &Value) -> Result<String, AppError> {
+    if provider == "chatgpt" {
+        return match payload["type"].as_str() {
+            Some("response.output_text.delta") => {
+                Ok(payload["delta"].as_str().unwrap_or_default().into())
+            }
+            Some("error" | "response.failed" | "response.incomplete") => {
+                Err(AppError::bad_gateway("Subscription response failed."))
+            }
+            _ => Ok(String::new()),
+        };
+    }
     if provider == "anthropic" {
         if payload.get("type").and_then(Value::as_str) == Some("error") {
             let msg = payload
@@ -462,6 +515,26 @@ async fn read_sse_answer(
         let Ok(parsed) = serde_json::from_str::<Value>(data) else {
             return Ok(false);
         };
+        if c.provider == "chatgpt" && parsed["type"] == "response.completed" {
+            account(&parsed["response"]);
+            if full.is_empty() {
+                for item in parsed["response"]["output"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                {
+                    for part in item["content"].as_array().into_iter().flatten() {
+                        if part["type"] == "output_text" {
+                            full.push_str(part["text"].as_str().unwrap_or_default());
+                        }
+                    }
+                }
+                if !full.is_empty() {
+                    on_event(StreamEvent::Delta(full.clone()));
+                }
+            }
+            return Ok(true);
+        }
         account(&parsed);
         match extract_delta_from_sse(&c.provider, &parsed) {
             Ok(piece) => {
@@ -726,6 +799,22 @@ pub async fn discover_models(
     connection: &Connection,
     cancel: &CancellationToken,
 ) -> AppResult<Vec<ModelInfo>> {
+    let fallback = || {
+        let ids = match connection.provider.as_str() {
+            "chatgpt" => ["gpt-5.4", "gpt-5.3-codex"],
+            "copilot" => ["gpt-4.1", "gpt-5-mini"],
+            _ => ["grok-4", "grok-4-fast-reasoning"],
+        };
+        ids.into_iter()
+            .map(|id| ModelInfo {
+                id: id.into(),
+                name: id.into(),
+            })
+            .collect::<Vec<_>>()
+    };
+    if connection.provider == "chatgpt" {
+        return Ok(fallback());
+    }
     if connection.provider == "claude-code" {
         return Ok(["sonnet", "opus", "haiku"]
             .into_iter()
@@ -807,8 +896,12 @@ pub async fn discover_models(
         },
         cancel,
     )
-    .await?;
-
+    .await;
+    let keyed = matches!(connection.provider.as_str(), "copilot" | "grok");
+    if keyed && data.is_err() && !cancel.is_cancelled() {
+        return Ok(fallback());
+    }
+    let data = data?;
     let is_native_oc = native_opencode(connection);
     let mut models: Vec<ModelInfo> = data
         .get("data")
@@ -817,6 +910,12 @@ pub async fn discover_models(
         .flatten()
         .filter_map(|m| {
             let id = m.get("id").and_then(|v| v.as_str())?;
+            if keyed
+                && (m["model_picker_enabled"] == false
+                    || m.pointer("/policy/state").is_some_and(|v| v != "enabled"))
+            {
+                return None;
+            }
             let type_ok = !is_native_oc
                 || matches!(
                     m.get("type").and_then(|v| v.as_str()),
@@ -1029,7 +1128,34 @@ async fn generate_once(
         return crate::cli::generate(connection, system, messages, cancel).await;
     }
     let stream = opts.on_event.is_some() && !opts.test;
-    let result = if connection.provider == "anthropic" {
+    let result = if connection.provider == "chatgpt" {
+        let mut input = vec![json!({"role":"developer","content":system})];
+        for m in messages {
+            let content = if m.attachments.is_empty() {
+                json!(m.content)
+            } else {
+                let mut parts = vec![json!({"type":"input_text","text":m.content})];
+                parts.extend(m.attachments.iter().map(|a|json!({"type":"input_image","image_url":format!("data:{};base64,{}",a.mime,a.data)})));
+                Value::Array(parts)
+            };
+            input.push(json!({"role":m.role,"content":content}));
+        }
+        let body = json!({"model":model,"store":false,"stream":true,"input":input,"include":["reasoning.encrypted_content"]});
+        let noop: StreamCallback = Arc::new(|_| {});
+        request(
+            client,
+            connection,
+            "/responses",
+            RequestOpts {
+                body: Some(&body),
+                conversation_id: None,
+                timeout_ms: GENERATE_TIMEOUT_MS,
+                on_event: Some(opts.on_event.unwrap_or(&noop)),
+            },
+            cancel,
+        )
+        .await?
+    } else if connection.provider == "anthropic" {
         let msgs: Vec<Value> = messages
             .iter()
             .map(|m| json!({ "role": m.role, "content": anthropic_content(m) }))
@@ -1231,6 +1357,9 @@ pub async fn connect(
     };
 
     let c = normalize_connection(input, previous, true)?;
+    let authorized = crate::subscriptions::Accounts::default()
+        .authorize(storage, client, c.clone())
+        .await?;
     let should_test = input.get("test").and_then(|v| v.as_bool()) != Some(false);
     if should_test {
         let test_msg = [ChatMessage {
@@ -1240,7 +1369,7 @@ pub async fn connect(
         }];
         generate(
             client,
-            &c,
+            &authorized,
             "You are testing a connection. Reply with OK.",
             &test_msg,
             true,

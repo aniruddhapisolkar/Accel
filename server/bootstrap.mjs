@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const runtimeAssets = [
-  'node_modules/marked/lib/marked.esm.js',
+  'node_modules/pele/dist/pele.js', 'node_modules/marked/lib/marked.esm.js',
   'node_modules/dompurify/dist/purify.es.mjs',
   'node_modules/katex/dist/katex.mjs',
   'node_modules/katex/dist/katex.min.css',

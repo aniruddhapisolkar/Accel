@@ -1,4 +1,5 @@
 import { runCode } from './runner.mjs';
+import { authorize, subscription } from './subscriptions.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -252,6 +253,12 @@ export function createApp({ storage = new Storage() } = {}) {
         throw new AppError('Invalid URL.');
       }
       const [resource, projectId, section, item, action, detail] = parts;
+      if (resource === 'subscriptions' && projectId) {
+        const op = method === 'DELETE' && !section ? 'disconnect' :
+          method === 'GET' && section === 'status' ? 'status' :
+          method === 'POST' && ['login','cancel'].includes(section) ? section : '';
+        return json(res,await subscription(storage,projectId,op,url.searchParams.get('attemptId')));
+      }
       if (resource === 'search-settings' && !projectId) {
         const input = method === 'PUT' ? await body(req) : {};
         const settings = storage.settings();
@@ -296,7 +303,7 @@ export function createApp({ storage = new Storage() } = {}) {
             : null;
           return json(res, {
             models: await discoverModels(
-              normalizeConnection(value, previous, false),
+              await authorize(storage, normalizeConnection(value, previous, false)),
             ),
           });
         }
@@ -351,7 +358,7 @@ export function createApp({ storage = new Storage() } = {}) {
       if (section === 'curriculum' && item === 'parse' && method === 'POST')
         return json(res, { curriculum: parseOutline(payload.text) });
       if (section === 'planner' && !item && method === 'POST') {
-        const c = selectedConnection(storage);
+        const c = await authorize(storage,selectedConnection(storage));
         const wantsStream =
           payload.stream === true ||
           String(req.headers.accept || '').includes('text/event-stream');
@@ -418,7 +425,7 @@ export function createApp({ storage = new Storage() } = {}) {
         return json(res, p.snapshot());
       }
       if (section === 'sessions' && item && action === 'side' && method === 'POST') {
-        const c = selectedConnection(storage);
+        const c = await authorize(storage,selectedConnection(storage));
         return json(res, await operation(p, res, signal => runSideQuestion(p, c, item, payload, signal)));
       }
       if (section === 'sessions' && item && action === 'run' && method === 'POST') {
@@ -450,7 +457,7 @@ export function createApp({ storage = new Storage() } = {}) {
         action === 'turn' &&
         method === 'POST'
       ) {
-        const c = selectedConnection(storage);
+        const c = await authorize(storage,selectedConnection(storage));
         const wantsStream =
           payload.stream === true ||
           String(req.headers.accept || '').includes('text/event-stream');

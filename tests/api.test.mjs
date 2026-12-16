@@ -137,6 +137,12 @@ test('complete API workflow: model setup, curriculum proposal, tutor, map, expor
     assert.equal(result.status, status, JSON.stringify(content));
     return content;
   };
+  const demoAsset = await fetch(base + '/demo.html');
+  assert.equal(demoAsset.status, 200);
+  assert.match(demoAsset.headers.get('content-security-policy'), /sandbox allow-scripts/);
+  assert.doesNotMatch((await fetch(base)).headers.get('content-security-policy'), /script-src[^;]*unsafe-inline/);
+  assert.deepEqual(await call('/api/search-settings','PUT',{provider:'brave',key:'private-test-search'}),{provider:'brave',hasKey:true});
+  assert.equal((await call('/api/subscriptions/chatgpt/status')).connected,false);
   const prompts = await call('/api/prompts');
   assert.ok(prompts.segments.some(s => s.id === 'planner'));
   const changed = await call('/api/prompts/planner', 'PUT', {text:'Test prompt'});
@@ -162,6 +168,8 @@ test('complete API workflow: model setup, curriculum proposal, tutor, map, expor
     },
     201,
   );
+  assert.equal((await call('/api/search-settings')).hasKey,true);
+  await call('/api/search-settings','DELETE');
   assert.ok(connection.hasKey);
   assert.ok(!Object.hasOwn(connection, 'apiKey'));
   const publicSettings = await call('/api/connections');

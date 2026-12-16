@@ -23,7 +23,7 @@ test('first launch installs only production dependencies; later launches reuse t
       fs.mkdirSync(name, { recursive: true });
       fs.writeFileSync(path.join(name, 'package.json'), JSON.stringify({version: pkg.version}));
     }
-    for (const file of ['node_modules/marked/lib/marked.esm.js', 'node_modules/dompurify/dist/purify.es.mjs', 'node_modules/katex/dist/katex.mjs', 'node_modules/katex/dist/katex.min.css']) {
+    for (const file of ['node_modules/pele/dist/pele.js', 'node_modules/marked/lib/marked.esm.js', 'node_modules/dompurify/dist/purify.es.mjs', 'node_modules/katex/dist/katex.mjs', 'node_modules/katex/dist/katex.min.css']) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, 'fixture');
     }
