@@ -91,6 +91,7 @@ export const brand = () =>
   `<button class="brand" data-action="home" title="Knowledge map"><span class="wordmark">Accel</span></button>`;
 
 export const state = {
+  queued: [],
   projects: [],
   project: null,
   view: 'graph',

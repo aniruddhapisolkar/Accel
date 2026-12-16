@@ -68,6 +68,13 @@ export function renderPlanPanel() {
 function answerDock(working) {
   const question = activeQuestion();
   const footer = `<div class="dock-stats"><span class="spacer"></span>${webSearchToggle()}${modelPill()}</div>`;
+  if (state.busy?.kind === 'session') {
+    return `<div class="session-dock"><div class="dock-inner">
+      ${state.queued.map(item => `<div class="queued-steer row"><span class="truncate grow">Queued: ${e(item.message)}</span>${ib('close','unqueue','Remove follow-up',{'data-id':item.id})}</div>`).join('')}
+      <form id="lesson-form" class="opening-composer"><textarea name="message" id="lesson-message" rows="1" placeholder="Send after this reply…">${e(state.draft)}</textarea>
+      <button type="submit" class="send-square" title="Send after this reply" ${state.draft.trim() ? '' : 'disabled'}>${icon('enter')}</button>
+      ${button('Stop','stop',{ i:'stop', style:'danger' })}</form>${footer}</div></div>`;
+  }
   if (!question)
     return `<div class="session-dock"><div class="dock-inner">${sourceChips()}${dockSetup() ? `<div class="dock-actions">${dockSetup()}</div>` : ''}<form id="lesson-form" class="opening-composer" data-drop-composer><textarea name="message" id="lesson-message" aria-label="Your message" placeholder="${state.session?.messages.length ? 'Ask a question or explain your thinking…' : state.mode === 'learn' ? 'What do you want to learn?' : 'What do you want to practice?'}" rows="1" ${working ? 'disabled' : ''}>${e(state.draft)}</textarea>${attachControl()}${working ? `<button type="button" class="send-square stop-square" data-action="stop" aria-label="Stop">${icon('stop')}</button>` : `<button class="send-square" type="submit" aria-label="Submit message" ${!state.draft.trim() ? 'disabled' : ''}>${icon('enter')}</button>`}</form>${footer}</div></div>`;
   const drawn = state.drawing?.question === question;
@@ -128,6 +135,14 @@ export async function makeSession(signal) {
 }
 
 export async function turn(message, draftText = message, opts = {}) {
+  if (state.busy?.kind === 'session' && activeModel() && message.trim()) {
+    state.queued.push({ id: crypto.randomUUID(), message, draftText, opts });
+    state.draft = '';
+    saveDraft('lesson', '');
+    handlers.render();
+    $('#lesson-message')?.focus();
+    return;
+  }
   if (state.busy) {
     toast('Still working on the last reply. Wait for it or press Stop.', true);
     return;
@@ -141,8 +156,10 @@ export async function turn(message, draftText = message, opts = {}) {
   const drawing = state.drawing?.question === activeQuestion() ? state.drawing?.png : null;
   const controller = new AbortController();
   state.busy = { kind: 'session', controller };
-  state.draft = '';
-  saveDraft('lesson', '');
+  if (!opts.queued) {
+    state.draft = '';
+    saveDraft('lesson', '');
+  }
   const selected = [...state.selectedMaterials];
   const createdSession = !state.session;
   const clientTurnId =
@@ -229,6 +246,10 @@ export async function turn(message, draftText = message, opts = {}) {
         handlers.hashLocation();
       }
     }
+    if (!adoptedSaved && state.queued.length) {
+      draftText = [draftText, ...state.queued.map(item => item.draftText), state.draft].filter(Boolean).join('\n');
+      state.queued = [];
+    }
     if (!adoptedSaved) {
       state.draft = draftText;
       saveDraft('lesson', draftText);
@@ -240,6 +261,8 @@ export async function turn(message, draftText = message, opts = {}) {
     state.busy = null;
     handlers.render();
     handlers.scrollMessages();
+    const next = !controller.signal.aborted && state.queued.shift();
+    if (next) void turn(next.message, next.draftText, { ...next.opts, queued: true });
     $('#lesson-form textarea')?.focus();
   }
 }
@@ -337,6 +360,14 @@ export function bringProblemDialog() {
 }
 
 export async function startTopic(raw) {
+  if (state.busy?.kind === 'session' && activeModel() && message.trim()) {
+    state.queued.push({ id: crypto.randomUUID(), message, draftText, opts });
+    state.draft = '';
+    saveDraft('lesson', '');
+    handlers.render();
+    $('#lesson-message')?.focus();
+    return;
+  }
   if (state.busy) {
     toast('Still working on the last reply. Wait for it or press Stop.', true);
     return;

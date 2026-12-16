@@ -318,7 +318,7 @@ function topbar() {
             )
             .join('')}</select>`
         : '';
-    return `<header class="topbar">${state.collapsed ? ib('panel', 'toggle-sidebar', 'Open sidebar') : ''}<div class="window-heading grow">${lesson?.moduleTitle ? `<span class="window-kicker truncate">${e(lesson.moduleTitle)}</span>` : ''}<h1 class="window-title truncate" title="${e(lesson?.title || '')}">${e(lesson?.title || '')}</h1></div><div class="topbar-controls"><div class="topbar-mode" role="group" aria-label="Learning mode"><button type="button" class="${state.mode === 'learn' ? 'active' : ''}" data-action="mode" data-mode="learn">${icon('book')} Teaching</button><button type="button" class="${state.mode === 'practice' ? 'active' : ''}" data-action="mode" data-mode="practice">${icon('dumbbell')} Practice</button></div>${sessionPicker}${state.session ? `${button('New', 'new-session', { style: 'topbar-pill', i: 'plus', title: 'Start a fresh session' })}${ib('trash', 'delete-session', 'Delete current session', { 'data-id': state.session.id }, 'danger')}` : ''}<button type="button" class="topbar-pill ${complete ? 'complete' : ''}" data-action="toggle-complete" title="${complete ? 'Lesson complete (click to mark in progress)' : 'Mark lesson complete'}">${icon('check')} ${complete ? 'Completed' : 'Complete'}</button><button type="button" class="topbar-pill ${state.planVisible ? 'active' : ''}" data-action="toggle-plan" aria-expanded="${state.planVisible}" title="Switch lesson in this module">${icon('list')} Lessons</button></div></header>`;
+    return `<header class="topbar">${state.collapsed ? ib('panel', 'toggle-sidebar', 'Open sidebar') : ''}<div class="window-heading grow">${lesson?.moduleTitle ? `<span class="window-kicker truncate">${e(lesson.moduleTitle)}</span>` : ''}<h1 class="window-title truncate" title="${e(lesson?.title || '')}">${e(lesson?.title || '')}</h1></div><div class="topbar-controls"><div class="topbar-mode" role="group" aria-label="Learning mode"><button type="button" class="${state.mode === 'learn' ? 'active' : ''}" data-action="mode" data-mode="learn">${icon('book')} Teaching</button><button type="button" class="${state.mode === 'practice' ? 'active' : ''}" data-action="mode" data-mode="practice">${icon('dumbbell')} Practice</button></div>${button('Find', 'find-session', {style:'topbar-pill'})}${sessionPicker}${state.session ? `${button('New', 'new-session', { style: 'topbar-pill', i: 'plus', title: 'Start a fresh session' })}${ib('trash', 'delete-session', 'Delete current session', { 'data-id': state.session.id }, 'danger')}` : ''}<button type="button" class="topbar-pill ${complete ? 'complete' : ''}" data-action="toggle-complete" title="${complete ? 'Lesson complete (click to mark in progress)' : 'Mark lesson complete'}">${icon('check')} ${complete ? 'Completed' : 'Complete'}</button><button type="button" class="topbar-pill ${state.planVisible ? 'active' : ''}" data-action="toggle-plan" aria-expanded="${state.planVisible}" title="Switch lesson in this module">${icon('list')} Lessons</button></div></header>`;
   }
   const title = {
     curriculum: 'Curriculum',
@@ -495,6 +495,10 @@ function toggleSidebar(force) {
 async function stopActiveGeneration() {
   if (!state.busy) return;
   const operation = state.busy;
+  if (state.queued.length) {
+    state.queued = [];
+    toast('Queued follow-ups cleared.');
+  }
   operation.controller.abort();
   await api(purl('/cancel'), { method: 'POST' }).catch(() => {});
 }
@@ -568,6 +572,10 @@ document.addEventListener('submit', (event) => {
   if (event.target.id === 'lesson-form') {
     event.preventDefault();
     const draft = event.target.elements.message.value;
+    if (state.busy?.kind === 'session') {
+      if (draft.trim()) void turn(draft);
+      return;
+    }
     let message = draft || (state.drawing?.question === activeQuestion() ? 'See my drawing.' : '');
     const q = activeQuestion();
     if (q?.kind === 'coding' && $('#solution')) {
@@ -637,6 +645,14 @@ document.addEventListener('input', (event) => {
     saveDraft('planner', state.plannerDraft);
     const btn = $('#planner-form button[type=submit]');
     if (btn) btn.disabled = !state.plannerDraft.trim();
+  }
+});
+
+document.addEventListener('keydown', event => {
+  if (state.view === 'lesson' && !dialog.open && (event.metaKey || event.ctrlKey) &&
+      event.key.toLowerCase() === 'f' && !event.target.closest?.('textarea,input,[contenteditable]')) {
+    event.preventDefault();
+    openFind();
   }
 });
 
@@ -1190,6 +1206,13 @@ document.addEventListener('click', async (event) => {
             : 'Begin a practice session. Give me the first problem.',
         );
         break;
+      case 'find-session':
+        openFind();
+        break;
+      case 'unqueue':
+        state.queued = state.queued.filter(item => item.id !== id);
+        render();
+        break;
       case 'stop':
         await stopActiveGeneration();
         break;
@@ -1504,4 +1527,69 @@ function openPad() {
     closeDialog();
     render();
   };
+}
+
+function openFind() {
+  if ($('#session-find')) return $('#session-find').select();
+  const bar = document.createElement('div');
+  bar.className = 'session-find row';
+  bar.innerHTML = `<input type="search" id="session-find" aria-label="Find in session"><output>0/0</output>
+    <button aria-label="Previous match">↑</button><button aria-label="Next match">↓</button><button aria-label="Close find">×</button>`;
+  $('.session-page').append(bar);
+  const input = bar.querySelector('input');
+  const [prev, next, close] = bar.querySelectorAll('button');
+  let hits = [], index = -1;
+  function clear() {
+    for (const hit of hits) {
+      const parent = hit.parentNode;
+      hit.replaceWith(document.createTextNode(hit.textContent));
+      parent?.normalize();
+    }
+    hits = [];
+    index = -1;
+  }
+  function move(step) {
+    hits[index]?.classList.remove('current');
+    index = hits.length ? (index + step + hits.length) % hits.length : -1;
+    hits[index]?.classList.add('current');
+    hits[index]?.scrollIntoView?.({ block: 'center' });
+    bar.querySelector('output').textContent = `${index+1}/${hits.length}`;
+  }
+  input.oninput = () => {
+    clear();
+    const term = input.value.toLowerCase();
+    if (term) for (const message of $$('#messages .message')) {
+      const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode);
+      for (const node of nodes) {
+        if (node.parentElement.closest('.message-actions,button,script,style,iframe,svg,math')) continue;
+        const text = node.data.toLowerCase();
+        const fragment = document.createDocumentFragment();
+        let from = 0;
+        for (let at = text.indexOf(term); at >= 0; at = text.indexOf(term, from)) {
+          const mark = document.createElement('mark');
+          mark.className = 'find-hit';
+          mark.textContent = node.data.slice(at, at + term.length);
+          fragment.append(node.data.slice(from, at), mark);
+          from = at + term.length;
+          hits.push(mark);
+        }
+        if (from) {
+          fragment.append(node.data.slice(from));
+          node.replaceWith(fragment);
+        }
+      }
+    }
+    move(1);
+  };
+  prev.onclick = () => move(-1);
+  next.onclick = () => move(1);
+  close.onclick = () => { clear(); bar.remove(); };
+  bar.onkeydown = event => {
+    event.stopPropagation();
+    if (event.key === 'Escape') close.click();
+    if (event.key === 'Enter') { event.preventDefault(); move(event.shiftKey ? -1 : 1); }
+  };
+  input.focus();
 }

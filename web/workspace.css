@@ -1685,3 +1685,7 @@ body,
 .exercise pre { max-height: 12em; overflow: auto; white-space: pre-wrap; }
 #pad { display: block; width: 100%; touch-action: none; cursor: crosshair; background: white; border: 1px solid var(--border); }
 .sketch { display: block; background: white; max-width: 100%; max-height: 12rem; margin-block: .5rem; }
+.session-find { position: absolute; top: 1rem; right: 1rem; z-index: 8; background: var(--paper); border: 1px solid var(--border); padding: .5rem; border-radius: .6rem; }
+.find-hit { background: #ffe497; color: #191919; }
+.find-hit.current { background: #ff9960; }
+.queued-steer { font-size: .85rem; color: var(--muted); }

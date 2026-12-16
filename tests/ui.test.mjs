@@ -63,6 +63,7 @@ test('pages in the main panel are centered instead of anchored left', () => {
 // Exercise the real browser module against the real local API in a DOM.
 test('browser workflow: simplified navigation, curriculum + AI planner, lesson controls, map, and settings data', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-ui-'));
+  let holdReply = false, releaseReply;
   const model = http.createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
     if (req.url === '/v1/models') {
@@ -131,6 +132,10 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
         knowledge: [],
         complete: false,
       });
+    if (holdReply && answer.includes('What does it mean')) {
+      holdReply = false;
+      await new Promise(resolve => { releaseReply = resolve; });
+    }
     res.end(JSON.stringify({ choices: [{ message: { content: answer } }] }));
   });
   const listen = (server) =>
@@ -372,7 +377,16 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
     $('[data-action="toggle-web-search"]').getAttribute('aria-pressed'),
     'true',
   );
+  // Exercise queued input while the first response is held.
+  holdReply = true;
   click('[data-action="begin-session"]');
+  await wait(() => releaseReply, 'held opening');
+  fill('#lesson-message', 'Skip this');
+  submit('#lesson-form');
+  assert.ok($('.queued-steer'));
+  click('[data-action="unqueue"]');
+  assert.equal($('.queued-steer'), null);
+  releaseReply();
   await wait(
     () =>
       document.body.textContent.includes(
@@ -389,6 +403,11 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
     assert.match(renderLesson(), /print\(42\).*run-code/s);
     last.question = original;
   }
+  click('[data-action="find-session"]');
+  fill('#session-find', 'vectors');
+  assert.ok($('mark.find-hit.current'));
+  $('#session-find').dispatchEvent(new window.KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+  assert.equal($('mark.find-hit'), null);
   click('[data-action="draw"]');
   assert.ok($('#pad'));
   click('[data-action="close-dialog"]');
