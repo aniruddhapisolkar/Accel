@@ -879,6 +879,24 @@ async fn discard_project_proposal(
     )
 }
 
+async fn add_local_path(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    into_axum_result(
+        async {
+            let payload = optional_json_body(&headers, body).await?;
+            let p = project_or_404(&state, &id)?;
+            ensure_idle(&state, p.id())?;
+            p.add_local_path(payload["path"].as_str().unwrap_or_default())?;
+            created_json(&p.snapshot()?)
+        }
+        .await,
+    )
+}
+
 async fn add_project_material(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -1297,6 +1315,7 @@ pub fn router(storage: Storage) -> Router {
             "/api/projects/{id}/planner/proposal",
             delete(discard_project_proposal),
         )
+        .route("/api/projects/{id}/materials/path", post(add_local_path))
         .route("/api/projects/{id}/materials", post(add_project_material))
         .route(
             "/api/projects/{id}/materials/{item}",

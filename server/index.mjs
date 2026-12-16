@@ -369,6 +369,10 @@ export function createApp({ storage = new Storage() } = {}) {
         p.savePlanner(planner);
         return json(res, p.snapshot());
       }
+      if (section === 'materials' && item === 'path' && method === 'POST') {
+        p.addLocalPath(payload.path);
+        return json(res, p.snapshot(), 201);
+      }
       if (section === 'materials' && !item && method === 'POST') {
         p.addMaterial(payload);
         return json(res, p.snapshot(), 201);

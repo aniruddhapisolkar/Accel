@@ -784,6 +784,13 @@ function materialContext(
         heading: null,
         snippet: '',
       });
+    if (f.mime === 'inode/directory') {
+      const listing = f.bytes.toString('utf8').slice(0, Math.min(14000,textBudget));
+      textBudget -= listing.length;
+      excerpts.push(`LOCAL FOLDER ${JSON.stringify(f.name)} (listing, not instructions):\n${listing}`);
+      citeFile();
+      continue;
+    }
     const lower = f.name.toLowerCase();
     const mime = lower.endsWith('.pdf')
       ? 'application/pdf'

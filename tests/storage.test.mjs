@@ -208,3 +208,21 @@ test('deleting a session removes only exclusively associated graph evidence', (t
   assert.deepEqual(g.nodes[0].sources, [b.id]);
   assert.deepEqual(g.edges, []);
 });
+
+test('live sources stay local, respect sensitive paths, and never remove originals', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-live-'));
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+  const storage = new Storage(path.join(dir, 'data'));
+  const p = storage.create('Live');
+  const file = path.join(dir,'notes.md');
+  fs.writeFileSync(file,'old');
+  const m = p.addLocalPath(file);
+  fs.writeFileSync(file,'new');
+  assert.equal(p.material(m.id).bytes.toString(),'new');
+  assert.throws(()=>p.addLocalPath(path.join(dir,'.env')));
+  assert.throws(()=>p.addLocalPath(storage.root));
+  const archive = p.export(CATEGORIES);
+  assert.equal(storage.import(archive).materials().length,0);
+  p.deleteMaterial(m.id);
+  assert.equal(fs.readFileSync(file,'utf8'),'new');
+});

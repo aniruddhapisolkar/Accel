@@ -77,6 +77,8 @@ pub struct LessonWithModule {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct MaterialRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
     pub id: String,
     pub name: String,
     pub file_name: String,
@@ -976,6 +978,9 @@ fn validate_materials(value: &Value, entries: &BTreeMap<String, Vec<u8>>) -> App
         let Some(m) = item.as_object() else {
             return Err(AppError::bad_request("Invalid material record."));
         };
+        if m.contains_key("sourcePath") {
+            return Err(AppError::bad_request("Archives cannot link local paths."));
+        }
         let raw_id = m.get("id").and_then(Value::as_str).unwrap_or("");
         let mid = check_id(raw_id)?;
         if seen.contains(mid) {
@@ -1923,6 +1928,122 @@ impl Project {
         read_json_or(&self.file("materials/index.json")?, Vec::new)
     }
 
+    fn local_source(&self, raw: &str) -> AppResult<MaterialData> {
+        let blocked = || {
+            AppError::bad_request("Blocked because this path may hold passwords or private data.")
+        };
+        let missing =
+            |_: std::io::Error| AppError::not_found("Local source not found or unreadable.");
+        let raw = required_text(Some(raw), "Local path", 4096)?;
+        let path = if let Some(rest) = raw.strip_prefix("~/") {
+            dirs::home_dir().ok_or_else(blocked)?.join(rest)
+        } else {
+            PathBuf::from(raw)
+        };
+        let root = self.dir.parent().unwrap().parent().unwrap();
+        let sensitive = |name: &str| {
+            let n = name.to_lowercase();
+            matches!(
+                n.as_str(),
+                ".ssh"
+                    | ".gnupg"
+                    | ".aws"
+                    | ".kube"
+                    | ".docker"
+                    | ".config"
+                    | ".git"
+                    | ".codex"
+                    | "keychains"
+                    | "cookies"
+                    | "login data"
+                    | "local state"
+                    | ".npmrc"
+                    | ".netrc"
+                    | ".git-credentials"
+                    | ".env"
+                    | "id_rsa"
+                    | "id_ed25519"
+            ) || n.starts_with(".env.")
+                || [".pem", ".key", ".p12", ".pfx"]
+                    .iter()
+                    .any(|s| n.ends_with(s))
+        };
+        let guard =
+            |p: &Path| p.starts_with(root) || p.iter().any(|n| sensitive(&n.to_string_lossy()));
+        if !path.is_absolute() || guard(&path) {
+            return Err(blocked());
+        }
+        let path = path.canonicalize().map_err(missing)?;
+        if guard(&path) || path.starts_with(root.canonicalize().map_err(missing)?) {
+            return Err(blocked());
+        }
+        let name = path
+            .file_name()
+            .ok_or_else(blocked)?
+            .to_string_lossy()
+            .into_owned();
+        let meta = fs::metadata(&path).map_err(missing)?;
+        let (mime, bytes) = if meta.is_dir() {
+            let mut names = vec![];
+            for entry in fs::read_dir(&path).map_err(missing)?.flatten() {
+                let n = entry.file_name().to_string_lossy().into_owned();
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if n.starts_with('.') || sensitive(&n) || kind.is_symlink() {
+                    continue;
+                }
+                names.push(if kind.is_dir() { format!("{n}/") } else { n });
+                if names.len() == 500 {
+                    break;
+                }
+            }
+            ("inode/directory", names.join("\n").into_bytes())
+        } else {
+            if !meta.is_file() || meta.len() > MAX_MATERIAL as u64 {
+                return Err(AppError::bad_request("Choose a regular file up to 20 MB."));
+            }
+            let mime = match path
+                .extension()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase()
+                .as_str()
+            {
+                "pdf" => "application/pdf",
+                "jpg" | "jpeg" => "image/jpeg",
+                "png" => "image/png",
+                "webp" => "image/webp",
+                "gif" => "image/gif",
+                _ => "text/plain",
+            };
+            let bytes = fs::read(&path).map_err(missing)?;
+            if bytes.len() > MAX_MATERIAL || (mime == "text/plain" && bytes.contains(&0)) {
+                return Err(AppError::bad_request("Unsupported file."));
+            }
+            (mime, bytes)
+        };
+        let record = MaterialRecord {
+            id: uid(),
+            file_name: source_filename(&name),
+            name,
+            mime: mime.into(),
+            size: if meta.is_dir() { 0 } else { bytes.len() },
+            created_at: now(),
+            source_path: Some(path.to_string_lossy().into_owned()),
+        };
+        Ok(MaterialData { record, bytes })
+    }
+
+    pub fn add_local_path(&self, raw: &str) -> AppResult<MaterialRecord> {
+        let record = self.local_source(raw)?.record;
+        let mut list = self.materials()?;
+        list.push(record.clone());
+        write_json(&self.file("materials/index.json")?, &list)?;
+        self.touch()?;
+        Ok(record)
+    }
+
     pub fn material(&self, material_id: &str) -> AppResult<MaterialData> {
         check_id(material_id)?;
         let record = self
@@ -1930,6 +2051,11 @@ impl Project {
             .into_iter()
             .find(|m| m.id == material_id)
             .ok_or_else(|| AppError::not_found("Material not found."))?;
+        if let Some(path) = &record.source_path {
+            let mut live = self.local_source(path)?;
+            live.record.id = record.id;
+            return Ok(live);
+        }
         if record.file_name.is_empty() || source_filename(&record.file_name) != record.file_name {
             return Err(AppError::bad_request("Invalid material filename."));
         }
@@ -1959,6 +2085,7 @@ impl Project {
         let bytes = safe_base64(data, MAX_MATERIAL)?;
         let mime_clean = clamp_text(mime, 120);
         let record = MaterialRecord {
+            source_path: None,
             id: uid(),
             file_name: source_filename(&clean_name),
             name: clean_name,
@@ -1985,6 +2112,17 @@ impl Project {
     }
 
     pub fn delete_material(&self, material_id: &str) -> AppResult<()> {
+        check_id(material_id)?;
+        let mut records = self.materials()?;
+        if records
+            .iter()
+            .any(|m| m.id == material_id && m.source_path.is_some())
+        {
+            records.retain(|m| m.id != material_id);
+            write_json(&self.file("materials/index.json")?, &records)?;
+            let _ = fs::remove_file(self.file(&format!("cache/materials/{material_id}.json"))?);
+            return self.touch();
+        }
         let material = self.material(material_id)?;
         let file_path = self.file(&format!(
             "materials/{material_id}/{}",
@@ -2561,7 +2699,26 @@ impl Project {
         }
 
         let mut files = Vec::with_capacity(selected.len());
+        let records = self.materials()?;
+        let hidden: HashSet<_> = records
+            .iter()
+            .filter(|m| m.source_path.is_some())
+            .map(|m| format!("cache/materials/{}.json", m.id))
+            .collect();
         for f in selected {
+            if hidden.contains(&f.relative) {
+                continue;
+            }
+            if f.relative == "materials/index.json" && !hidden.is_empty() {
+                let safe: Vec<_> = records.iter().filter(|m| m.source_path.is_none()).collect();
+                files.push(ArchiveFile {
+                    path: f.relative,
+                    data: BASE64_STANDARD.encode(
+                        serde_json::to_vec(&safe).map_err(|e| AppError::internal(e.to_string()))?,
+                    ),
+                });
+                continue;
+            }
             let bytes = fs::read(&f.file)
                 .map_err(|e| AppError::internal(format!("Could not read export file: {e}")))?;
             files.push(ArchiveFile {
@@ -3218,4 +3375,19 @@ fn edit_prompt_and_reset() {
     assert_eq!(storage.prompts().unwrap()["planner"], "custom");
     storage.set_prompt("planner", "").unwrap();
     assert!(storage.prompts().unwrap().is_empty());
+}
+
+#[test]
+fn live_sources_are_not_copied() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path().join("data")).unwrap();
+    let p = storage.create(Some("Live")).unwrap();
+    let path = dir.path().join("notes.md");
+    fs::write(&path, "old").unwrap();
+    let m = p.add_local_path(path.to_str().unwrap()).unwrap();
+    fs::write(&path, "new").unwrap();
+    assert_eq!(p.material(&m.id).unwrap().bytes, b"new");
+    assert!(p.add_local_path("/tmp/.env").is_err());
+    p.delete_material(&m.id).unwrap();
+    assert!(path.exists());
 }

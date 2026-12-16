@@ -13,6 +13,7 @@ import { plan, renderCurriculum, renderMaterials } from './curriculum.js';
 import {
   choosePracticeNodes,
   closeDialog,
+  formDialog,
   confirmDialog,
   lessonDialog,
   modelDialog,
@@ -1309,6 +1310,15 @@ document.addEventListener('click', async (event) => {
         state.selectedMaterials = [];
         render();
         break;
+      case 'attach-path':
+        formDialog('Add local path', '<p>Files stay on this computer. When selected, current file contents or folder listings may be sent to the model. Links are excluded from exports.</p><label>Absolute path<input required name="path" placeholder="~/Documents/notes.md"></label>', async form => {
+          const project = await api(purl('/materials/path'), {method:'POST', data:{path:form.get('path')}});
+          applyProject(project);
+          state.selectedMaterials.push(project.materials.at(-1).id);
+          state.sourcesOpen = true;
+          render();
+        });
+        break;
       case 'upload-material':
         state.attachUpload = state.sourcesOpen;
         $('#material-file').click();
@@ -1316,7 +1326,7 @@ document.addEventListener('click', async (event) => {
       case 'delete-material': {
         const m = state.project.materials.find((v) => v.id === id);
         confirmDialog(
-          'Delete source file',
+          m.sourcePath ? 'Remove reference and keep original' : 'Delete source file',
           `Permanently remove “${m.name}” from this project?`,
           async () => {
             applyProject(

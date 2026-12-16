@@ -1,3 +1,4 @@
+import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -423,6 +424,7 @@ function validateMaterials(value, entries) {
   for (const m of value) {
     if (
       !m ||
+      m.sourcePath !== undefined ||
       seen.has(id(m.id)) ||
       typeof m.name !== 'string' ||
       /[\r\n\u0000]/.test(m.name) ||
@@ -713,6 +715,46 @@ function validatePlanner(value) {
   if (value.proposal !== null) validateCurriculum(value.proposal);
 }
 
+const sensitive = name => /^(?:\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.config|\.git|\.codex|keychains|cookies|login data|local state|\.npmrc|\.netrc|\.git-credentials|\.env(?:\..*)?|id_rsa|id_ed25519|.*\.(?:pem|key|p12|pfx))$/i.test(name);
+function localSource(raw, root) {
+  const input = requiredText(raw, 'Local path', 4096).replace(/^~\//, () => os.homedir() + '/');
+  if (!path.isAbsolute(input) || input.includes('\0')) throw new AppError('Enter an absolute path.');
+  function guard(file) {
+    const lower = file.toLowerCase();
+    if (file.split(path.sep).some(sensitive) || [root, DEFAULT_DATA_ROOT].some(dir =>
+      (lower + path.sep).startsWith(path.resolve(dir).toLowerCase() + path.sep)))
+      throw new AppError('Blocked because this path may hold passwords or private data.');
+  }
+  guard(input);
+  try {
+    const sourcePath = fs.realpathSync(input);
+    guard(sourcePath);
+    if ((sourcePath + path.sep).startsWith(fs.realpathSync(root) + path.sep)) throw new AppError('Private data folder.');
+    const stat = fs.statSync(sourcePath);
+    const name = path.basename(sourcePath);
+    if (!name) throw new AppError('Choose a file or subfolder.');
+    if (stat.isDirectory()) {
+      const dir = fs.opendirSync(sourcePath);
+      const names = [];
+      try {
+        for (let entry; names.length < 500 && (entry = dir.readSync());) {
+          if (!entry.name.startsWith('.') && !sensitive(entry.name) && !entry.isSymbolicLink())
+            names.push(entry.name + (entry.isDirectory() ? '/' : ''));
+        }
+      } finally { dir.closeSync(); }
+      return { sourcePath, name, mime:'inode/directory', bytes:Buffer.from(names.join('\n')) };
+    }
+    if (!stat.isFile() || stat.size > MAX_MATERIAL) throw new AppError('Choose a regular file up to 20 MB.');
+    const mime = ({'.png':'image/png','.jpeg':'image/jpeg','.jpg':'image/jpeg','.pdf':'application/pdf','.gif':'image/gif','.webp':'image/webp'})[path.extname(name).toLowerCase()] || 'text/plain';
+    const bytes = fs.readFileSync(sourcePath);
+    if (bytes.length > MAX_MATERIAL || (mime === 'text/plain' && bytes.includes(0))) throw new AppError('Unsupported file.');
+    return {sourcePath, name, mime, bytes};
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    throw new AppError('Local source not found or unreadable.', err.code === 'ENOENT' ? 404 : 400);
+  }
+}
+
 export class Project {
   promptOverrides() { return read(path.resolve(this.dir, '../../prompts.json'), {}); }
 
@@ -773,10 +815,19 @@ export class Project {
   materials() {
     return read(this.file('materials/index.json'), []);
   }
+  addLocalPath(raw) {
+    const {sourcePath, name, mime, bytes} = localSource(raw, path.resolve(this.dir, '../..'));
+    const record = {id:uid(), sourcePath, name, fileName:sourceFilename(name), mime,
+      size:mime === 'inode/directory' ? 0 : bytes.length, createdAt:now()};
+    writeJSON(this.file('materials/index.json'), [...this.materials(), record]);
+    this.touch();
+    return record;
+  }
   material(materialId) {
     id(materialId);
     const value = this.materials().find((m) => m.id === materialId);
     if (!value) throw new AppError('Material not found.', 404);
+    if (value.sourcePath) return {...value, ...localSource(value.sourcePath, path.resolve(this.dir, '../..'))};
     if (
       typeof value.fileName !== 'string' ||
       sourceFilename(value.fileName) !== value.fileName
@@ -817,6 +868,12 @@ export class Project {
     return material;
   }
   deleteMaterial(materialId) {
+    if (this.materials().find(m => m.id === id(materialId))?.sourcePath) {
+      writeJSON(this.file('materials/index.json'), this.materials().filter(m => m.id !== materialId));
+      fs.rmSync(this.file(`cache/materials/${materialId}.json`), {force:true});
+      this.touch();
+      return;
+    }
     const material = this.material(materialId);
     fs.unlinkSync(this.file(`materials/${materialId}/${material.fileName}`));
     try {
@@ -1130,7 +1187,8 @@ export class Project {
       categories.some((c) => !CATEGORIES.includes(c))
     )
       throw new AppError('Invalid export category.');
-    const selected = this.walk().filter((f) => categories.includes(f.category));
+    const local = new Set(this.materials().filter(m => m.sourcePath).map(m => `cache/materials/${m.id}.json`));
+    const selected = this.walk().filter(f => categories.includes(f.category) && !local.has(f.relative));
     if (selected.reduce((n, f) => n + f.bytes, 0) > MAX_ARCHIVE)
       throw new AppError('Export exceeds the 100 MB limit.');
     return {
@@ -1141,7 +1199,9 @@ export class Project {
       categories,
       files: selected.map((f) => ({
         path: f.relative,
-        data: fs.readFileSync(f.file).toString('base64'),
+        data: f.relative === 'materials/index.json' && local.size
+          ? Buffer.from(JSON.stringify(this.materials().filter(m => !m.sourcePath))).toString('base64')
+          : fs.readFileSync(f.file).toString('base64'),
       })),
     };
   }

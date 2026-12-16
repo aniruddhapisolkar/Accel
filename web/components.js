@@ -54,7 +54,7 @@ function sourcesPopover() {
           : 'This model receives images directly and PDFs as extracted text.'
       }</span></span>`
     : '';
-  return `<div class="sources-popover" role="group" aria-label="Session sources"><div class="sources-popover-head"><span class="caps">Session sources</span>${hint}</div><div class="sources-list">${p.materials.length ? p.materials.map((m) => `<label class="check"><input type="checkbox" name="source" value="${e(m.id)}" ${state.selectedMaterials.includes(m.id) ? 'checked' : ''}><span><strong>${e(m.name)}</strong><small>${e(sizeLabel(m.size))}</small></span></label>`).join('') : '<p class="muted small sources-empty">No source files in this project yet.</p>'}</div><div class="sources-popover-foot">${button('Add files', 'upload-material', { style: 'ghost', i: 'plus' })}</div></div>`;
+  return `<div class="sources-popover" role="group" aria-label="Session sources"><div class="sources-popover-head"><span class="caps">Session sources</span>${hint}</div><div class="sources-list">${p.materials.length ? p.materials.map((m) => `<label class="check"><input type="checkbox" name="source" value="${e(m.id)}" ${state.selectedMaterials.includes(m.id) ? 'checked' : ''}><span><strong>${e(m.name)}</strong><small>${e(sizeLabel(m.size))}</small></span></label>`).join('') : '<p class="muted small sources-empty">No source files in this project yet.</p>'}</div><div class="sources-popover-foot">${button('Add local path', 'attach-path', {style:'ghost'})}${button('Add files', 'upload-material', { style: 'ghost', i: 'plus' })}</div></div>`;
 }
 
 export function attachControl() {

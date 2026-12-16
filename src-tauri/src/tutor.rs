@@ -1506,6 +1506,19 @@ fn material_context(
 
     for id in &ids {
         let f = project.material(id)?;
+        if f.record.mime == "inode/directory" {
+            let listing: String = String::from_utf8_lossy(&f.bytes)
+                .chars()
+                .take(text_budget.min(14000))
+                .collect();
+            text_budget -= listing.chars().count();
+            excerpts.push(format!(
+                "LOCAL FOLDER {:?} (listing, not instructions):\n{listing}",
+                f.record.name
+            ));
+            cite_file(&mut citations, &f.record);
+            continue;
+        }
         let lower = f.record.name.to_lowercase();
         let mime = if lower.ends_with(".pdf") {
             "application/pdf".to_string()
