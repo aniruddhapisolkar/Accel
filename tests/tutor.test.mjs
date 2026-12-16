@@ -627,3 +627,35 @@ test('replies carry receipts for passages taken from your files', async (t) => {
   assert.equal(citations[0].materialId, material.id);
   assert.match(citations[0].snippet, /linear combinations/);
 });
+
+function localLesson(t, respond) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-lesson-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.mock.method(globalThis, 'fetch', async (_, opts) => {
+    const content = JSON.stringify(respond(JSON.parse(opts.body).messages));
+    return Response.json({ choices: [{ message: { content } }] });
+  });
+  const storage = new Storage(dir);
+  const project = storage.create('Calculus');
+  const lesson = project.saveCurriculum([{ title: 'Functions', lessons: [{ title: 'Limits' }] }])[0].lessons[0];
+  const session = project.newSession(lesson.id, 'learn');
+  const c = normalizeConnection({ provider: 'custom', baseUrl: 'http://127.0.0.1:1234', model: 'local' });
+  return { project, session, storage, c, turn: message => runTutor(project, c, session.id, {message}) };
+}
+
+test('lesson prose creates objective graph edges once without a learner attempt', async t => {
+  let calls = 0;
+  const {project, turn} = localLesson(t, messages => {
+    if (messages[0].content.startsWith('Extract objective')) {
+      calls++;
+      return { knowledge: [{title:'Slope', statement:'Slope measures change.'},
+        {title:'Derivative',statement:'The derivative is a limiting slope.',premises:['Slope']}] };
+    }
+    return {reply: calls ? 'Done.' : 'Discuss the limiting slope. '.repeat(30), knowledge: []};
+  });
+  await turn('Explain derivatives');
+  assert.equal(project.graph().edges.length, 1);
+  assert.equal(project.attempts().length, 0);
+  await turn('Thanks');
+  assert.equal(calls, 1);
+});
