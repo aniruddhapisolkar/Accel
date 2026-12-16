@@ -1012,10 +1012,10 @@ document.addEventListener('click', async (event) => {
           {method:'PUT',data:{provider:$('#search-engine').value,key:$('#search-key').value}} :
           {method:action === 'remove-search' ? 'DELETE' : 'GET'});
         showSettings('search', `<h2>Web search</h2><p>Search is optional. Choose a provider for lessons and planning.</p>
-          <label>Engine <select id="search-engine">${['keyless','tavily','brave','exa','firecrawl','ollama'].map(p =>
+          <div class="settings-search-form"><label class="field">Engine <select id="search-engine">${['keyless','tavily','brave','exa','firecrawl','ollama'].map(p =>
             `<option value="${p}" ${p === saved.provider ? 'selected' : ''}>${p === 'keyless' ? 'Keyless (Exa / Purili)' : p === 'ollama' ? 'Ollama hosted' : p}</option>`).join('')}</select></label>
-          <label>API key <input type="password" id="search-key" autocomplete="off" placeholder="${saved.hasKey ? 'Key saved' : 'Optional for keyless'}"></label>
-          ${button('Save','save-search')}${saved.hasKey ? button('Remove current key','remove-search') : ''}`);
+          <label class="field">API key <input class="input" type="password" id="search-key" autocomplete="off" placeholder="${saved.hasKey ? 'Key saved' : 'Optional for keyless'}"></label>
+          <div class="row settings-search-actions">${button('Save','save-search')}${saved.hasKey ? button('Remove current key','remove-search') : ''}</div></div>`);
         break;
       }
       case 'settings-prompts':
@@ -1806,13 +1806,13 @@ async function subscriptionPage() {
   const rows = await Promise.all(
     Object.entries(subscriptionNames).map(async ([id, name]) => {
       const { connected } = await api('/api/subscriptions/' + id + '/status');
-      return `<div class="row"><h3 class="grow">${name}</h3>${connected ? 'Connected' : ''}
+      return `<div class="row subscription-row"><h3 class="grow">${name}</h3>${connected ? 'Connected' : ''}
       ${button(connected ? 'Disconnect' : 'Sign in', connected ? 'disconnect-subscription' : 'login-subscription', { data: { 'data-id': id } })}</div>`;
     }),
   );
   showSettings(
     'subscriptions',
-    `<h2>Subscriptions</h2><p>Sign in here, then choose the matching subscription under Providers. These connections never switch to an API key.</p>${rows.join('')}${button('Providers', 'models')}`,
+    `<h2>Subscriptions</h2><p>Sign in here, then choose the matching subscription under Providers. These connections never switch to an API key.</p><div class="subscription-list">${rows.join('')}</div>${button('Providers', 'models')}`,
   );
 }
 

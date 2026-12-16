@@ -1692,3 +1692,10 @@ body,
 #side-panel, #selection-toolbar { position: fixed; z-index: 12; background: var(--paper); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 5px 24px #0002; }
 #side-panel { inset: 62px 12px 12px auto; width: min(380px, 95vw); padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .side-history { flex: 1; overflow: auto; overflow-wrap: anywhere; }
+
+.subscription-list { display: grid; gap: 12px; margin: 24px 0; max-width: 600px; }
+.subscription-row { gap: 16px; }
+.subscription-row h3 { margin: 0; }
+.settings-search-form { max-width: 600px; margin-top: 24px; }
+.settings-search-form .field { display: grid; gap: 8px; }
+.settings-search-actions { gap: 12px; margin-top: 20px; }
