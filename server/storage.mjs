@@ -211,6 +211,8 @@ export class Storage {
     this.projects = path.join(this.root, 'projects');
     fs.mkdirSync(this.projects, { recursive: true, mode: 0o700 });
   }
+  prompts() { return read(path.join(this.root, 'prompts.json'), {}); }
+  savePrompts(prompts) { writeJSON(path.join(this.root, 'prompts.json'), prompts); }
   settings() {
     return read(path.join(this.root, 'settings.json'), {
       connections: [],
@@ -702,6 +704,8 @@ function validatePlanner(value) {
 }
 
 export class Project {
+  promptOverrides() { return read(path.resolve(this.dir, '../../prompts.json'), {}); }
+
   constructor(dir, projectId) {
     this.dir = dir;
     this.id = projectId;

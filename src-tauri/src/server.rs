@@ -536,6 +536,39 @@ async fn api_not_found() -> Response {
 
 // --- Connection endpoints ---
 
+async fn list_prompts(State(state): State<AppState>) -> Response {
+    into_axum_result((|| {
+        let saved = state.storage.prompts()?;
+        let segments:Vec<_>=crate::tutor::prompt_defaults().into_iter().map(|(id,default)|json!({"id":id,"label":id,"text":saved.get(id).unwrap_or(&default),"defaultText":default,"isCustomized":saved.contains_key(id)})).collect();
+        ok_json(&json!({"segments":segments}))
+    })())
+}
+async fn save_prompt(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    method: Method,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let result = async {
+        if method == Method::DELETE {
+            return state.storage.set_prompt(&id, "");
+        }
+        let data = optional_json_body(&headers, body).await?;
+        state.storage.set_prompt(
+            &id,
+            data["text"]
+                .as_str()
+                .ok_or_else(|| AppError::bad_request("Invalid prompt."))?,
+        )
+    }
+    .await;
+    if let Err(e) = result {
+        return error_response(e);
+    }
+    list_prompts(State(state)).await
+}
+
 async fn list_connections(State(state): State<AppState>) -> Response {
     into_axum_result((|| ok_json(&get_connections(&state.storage)?))())
 }
@@ -1207,6 +1240,8 @@ pub fn router(storage: Storage) -> Router {
             "/api/connections/discover",
             post(discover_connection_models),
         )
+        .route("/api/prompts", get(list_prompts))
+        .route("/api/prompts/{id}", put(save_prompt).delete(save_prompt))
         .route("/api/connections/{id}/activate", post(activate_conn))
         .route("/api/connections/{id}", delete(delete_conn))
         .route("/api/projects", get(list_projects).post(create_project))

@@ -620,6 +620,7 @@ export async function connect(storage, input, signal) {
   // Reread after the network request in case another connection was changed.
   const fresh = storage.settings();
   storage.saveSettings({
+    ...fresh,
     connections: [...fresh.connections.filter((v) => v.id !== c.id), c],
     activeConnection: c.id,
   });
@@ -637,6 +638,7 @@ export function deleteConnection(storage, connectionId) {
   const settings = storage.settings();
   const connections = settings.connections.filter((c) => c.id !== connectionId);
   storage.saveSettings({
+    ...settings,
     connections,
     activeConnection:
       settings.activeConnection === connectionId

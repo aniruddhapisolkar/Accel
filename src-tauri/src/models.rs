@@ -1610,6 +1610,7 @@ mod tests {
         c.base_url = format!("{base}/oc");
         storage
             .save_settings(&Settings {
+                extra: Default::default(),
                 connections: vec![c.clone()],
                 active_connection: Some(c.id.clone()),
             })
@@ -1877,6 +1878,7 @@ mod tests {
         .unwrap();
         storage
             .save_settings(&Settings {
+                extra: Default::default(),
                 connections: vec![c1.clone(), c2.clone()],
                 active_connection: Some(c1.id.clone()),
             })

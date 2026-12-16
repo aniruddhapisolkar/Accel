@@ -137,6 +137,12 @@ test('complete API workflow: model setup, curriculum proposal, tutor, map, expor
     assert.equal(result.status, status, JSON.stringify(content));
     return content;
   };
+  const prompts = await call('/api/prompts');
+  assert.ok(prompts.segments.some(s => s.id === 'planner'));
+  const changed = await call('/api/prompts/planner', 'PUT', {text:'Test prompt'});
+  assert.equal(changed.segments.find(s => s.id === 'planner').text, 'Test prompt');
+  await call('/api/prompts/missing', 'PUT', {text:'bad'}, 400);
+  assert.deepEqual(await call('/api/prompts/planner', 'DELETE'), prompts);
   const discovered = await call('/api/connections/discover', 'POST', {
     provider: 'custom',
     baseUrl: provider + '/v1',

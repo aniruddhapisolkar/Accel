@@ -38,6 +38,8 @@ pub struct Connection {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
+    #[serde(default, flatten)]
+    pub extra: serde_json::Map<String, Value>,
     #[serde(default)]
     pub connections: Vec<Connection>,
     #[serde(default)]
@@ -1488,6 +1490,23 @@ impl Storage {
         &self.root
     }
 
+    pub fn prompts(&self) -> AppResult<std::collections::BTreeMap<String, String>> {
+        read_json_or(&self.root.join("prompts.json"), Default::default)
+    }
+    pub fn set_prompt(&self, id: &str, text: &str) -> AppResult<()> {
+        let _guard = self.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !crate::tutor::prompt_defaults().contains_key(id) || text.chars().count() > 100000 {
+            return Err(AppError::bad_request("Invalid prompt."));
+        }
+        let mut saved = self.prompts()?;
+        if text.trim().is_empty() {
+            saved.remove(id);
+        } else {
+            saved.insert(id.into(), text.into());
+        }
+        write_json(&self.root.join("prompts.json"), &saved)
+    }
+
     pub fn settings(&self) -> AppResult<Settings> {
         read_json_or(&self.root.join("settings.json"), Settings::default)
     }
@@ -1738,6 +1757,18 @@ impl Project {
         &self.id
     }
 
+    pub fn prompt_overrides(&self) -> AppResult<std::collections::BTreeMap<String, String>> {
+        read_json_or(
+            &self
+                .dir
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("prompts.json"),
+            Default::default,
+        )
+    }
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -2608,6 +2639,7 @@ mod tests {
         let b = s.create(Some("Mechanics")).unwrap();
 
         s.save_settings(&Settings {
+            extra: Default::default(),
             connections: vec![Connection {
                 id: "conn-1".into(),
                 provider: "openai".into(),
@@ -3114,4 +3146,14 @@ mod tests {
         let ids: Vec<&str> = attempts.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, vec!["earlier", "later"]);
     }
+}
+
+#[test]
+fn edit_prompt_and_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path()).unwrap();
+    storage.set_prompt("planner", "custom").unwrap();
+    assert_eq!(storage.prompts().unwrap()["planner"], "custom");
+    storage.set_prompt("planner", "").unwrap();
+    assert!(storage.prompts().unwrap().is_empty());
 }

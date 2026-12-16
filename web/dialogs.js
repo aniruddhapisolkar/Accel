@@ -50,7 +50,7 @@ export function showSettings(section, body) {
 
 export function settingsPage() {
   const section = state.settingsSection;
-  return `<main class="page"><div class="settings-layout"><nav class="settings-rail" aria-label="Settings sections"><button class="settings-nav ${section === 'providers' ? 'active' : ''}" data-action="models">${icon('key')} Providers</button>${state.project ? `<button class="settings-nav ${section === 'data' ? 'active' : ''}" data-action="settings-data">${icon('data')} Data &amp; export</button>` : ''}</nav><section class="settings-content">${state.settingsBody || providersBody()}</section></div></main>`;
+  return `<main class="page"><div class="settings-layout"><nav class="settings-rail" aria-label="Settings sections"><button class="settings-nav ${section === 'providers' ? 'active' : ''}" data-action="models">${icon('key')} Providers</button><button class="settings-nav ${section === 'prompts' ? 'active' : ''}" data-action="settings-prompts">Prompts</button>${state.project ? `<button class="settings-nav ${section === 'data' ? 'active' : ''}" data-action="settings-data">${icon('data')} Data &amp; export</button>` : ''}</nav><section class="settings-content">${state.settingsBody || providersBody()}</section></div></main>`;
 }
 
 export function formDialog(

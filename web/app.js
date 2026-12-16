@@ -992,6 +992,18 @@ document.addEventListener('click', async (event) => {
       case 'models':
         modelDialog();
         break;
+      case 'settings-prompts':
+        await promptSettings();
+        break;
+      case 'edit-prompt':
+        await promptSettings(id);
+        break;
+      case 'save-prompt':
+      case 'reset-prompt':
+        await api('/api/prompts/' + encodeURIComponent(id), action === 'reset-prompt'
+          ? {method:'DELETE'} : {method:'PUT', data:{text: $('#prompt-text').value}});
+        await promptSettings();
+        break;
       case 'settings-data':
         settingsData('main');
         break;
@@ -1592,4 +1604,16 @@ function openFind() {
     if (event.key === 'Enter') { event.preventDefault(); move(event.shiftKey ? -1 : 1); }
   };
   input.focus();
+}
+
+async function promptSettings(id) {
+  const {segments} = await api('/api/prompts');
+  const segment = segments.find(s => s.id === id);
+  const data = { 'data-id': id };
+  showSettings('prompts', segment ? `<h2>${e(id)}</h2>
+    <p>Changes apply to future turns. Preserve JSON formats and the {{adaptive}} placeholder where used.</p>
+    <textarea id="prompt-text" rows="20" maxlength="100000" style="width:100%">${e(segment.text)}</textarea>
+    <div class="row">${button('Save','save-prompt',{data,style:'primary'})}${button('Reset to default','reset-prompt',{data})}${button('Cancel','settings-prompts')}</div>`
+    : `<h2>Prompts</h2><p>These instructions apply across projects on this device.</p>
+      ${segments.map(s => `<p>${button(s.label, 'edit-prompt', {data:{'data-id':s.id}})} ${s.isCustomized ? 'Customized' : ''}</p>`).join('')}`);
 }

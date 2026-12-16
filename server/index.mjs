@@ -21,7 +21,7 @@ import {
   normalizeConnection,
   selectedConnection,
 } from './models.mjs';
-import { applyProposal, runPlanner, runTutor } from './tutor.mjs';
+import { promptDefaults, applyProposal, runPlanner, runTutor } from './tutor.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const MAX_BODY = 32 * 1024 * 1024,
@@ -252,6 +252,20 @@ export function createApp({ storage = new Storage() } = {}) {
         throw new AppError('Invalid URL.');
       }
       const [resource, projectId, section, item, action, detail] = parts;
+      if (resource === 'prompts' && !section) {
+        const saved = storage.prompts();
+        if (projectId && ['PUT', 'DELETE'].includes(method)) {
+          const text = method === 'DELETE' ? '' : (await body(req)).text;
+          if (!Object.hasOwn(promptDefaults, projectId) || typeof text !== 'string' || text.length > 100000)
+            throw new AppError('Invalid prompt.');
+          if (text.trim()) saved[projectId] = text;
+          else delete saved[projectId];
+          storage.savePrompts(saved);
+        } else if (projectId || method !== 'GET') throw new AppError('Not found.', 404);
+        return json(res, { segments: Object.entries(promptDefaults).map(([id, defaultText]) => ({
+          id, label: id, defaultText, text: saved[id] ?? defaultText, isCustomized: Object.hasOwn(saved, id),
+        })) });
+      }
       if (resource === 'connections') {
         if (!projectId && method === 'GET')
           return json(res, getConnections(storage));
