@@ -1683,3 +1683,5 @@ body,
 .svg-visual svg { max-width: 100%; height: auto; }
 .exercise textarea { display: block; width: 100%; min-height: 8em; font: inherit; white-space: pre; }
 .exercise pre { max-height: 12em; overflow: auto; white-space: pre-wrap; }
+#pad { display: block; width: 100%; touch-action: none; cursor: crosshair; background: white; border: 1px solid var(--border); }
+.sketch { display: block; background: white; max-width: 100%; max-height: 12rem; margin-block: .5rem; }

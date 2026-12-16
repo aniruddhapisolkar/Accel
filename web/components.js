@@ -108,7 +108,7 @@ function sourceReceipts(message) {
 
 export function messageHTML(m, { save = false, showQuestion = true } = {}) {
   return m.role === 'user'
-    ? `<article class="message user"><div class="user-bubble">${e(m.content)}</div></article>`
+    ? `<article class="message user"><div class="user-bubble">${e(m.content)}${m.drawing?.startsWith('data:image/png;base64,') ? `<img class="sketch" alt="Your drawing" src="${e(m.drawing)}">` : ''}</div></article>`
     : `<article class="message assistant">${m.content ? `<div class="markdown">${markdown(m.content, m.webSearch?.sources || [])}</div>` : ''}${webSearchSources(m.webSearch)}${sourceReceipts(m)}${showQuestion && m.question ? `<div class="past-question"><span class="caps">${e(questionLabel(m.question.kind))}</span><div class="markdown">${markdown(m.question.prompt)}</div>${m.question.options.length ? `<ol class="past-options">${m.question.options.map((option) => `<li>${markdown(option)}</li>`).join('')}</ol>` : ''}</div>` : ''}${save ? `<div class="message-actions">${m.content ? button('Save as study note', 'save-message', { i: 'note', style: 'minor', data: { 'data-id': m.id } }) : ''}${ib('trash', 'delete-exchange', 'Delete this exchange', { 'data-id': m.id }, 'danger')}</div>` : ''}</article>`;
 }
 

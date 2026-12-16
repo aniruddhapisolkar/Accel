@@ -70,6 +70,9 @@ function answerDock(working) {
   const footer = `<div class="dock-stats"><span class="spacer"></span>${webSearchToggle()}${modelPill()}</div>`;
   if (!question)
     return `<div class="session-dock"><div class="dock-inner">${sourceChips()}${dockSetup() ? `<div class="dock-actions">${dockSetup()}</div>` : ''}<form id="lesson-form" class="opening-composer" data-drop-composer><textarea name="message" id="lesson-message" aria-label="Your message" placeholder="${state.session?.messages.length ? 'Ask a question or explain your thinking…' : state.mode === 'learn' ? 'What do you want to learn?' : 'What do you want to practice?'}" rows="1" ${working ? 'disabled' : ''}>${e(state.draft)}</textarea>${attachControl()}${working ? `<button type="button" class="send-square stop-square" data-action="stop" aria-label="Stop">${icon('stop')}</button>` : `<button class="send-square" type="submit" aria-label="Submit message" ${!state.draft.trim() ? 'disabled' : ''}>${icon('enter')}</button>`}</form>${footer}</div></div>`;
+  const drawn = state.drawing?.question === question;
+  const pad = drawn ? `<img class="sketch" alt="Attached drawing" src="${state.drawing.png}">${button('Remove drawing', 'remove-drawing')}`
+    : button('Draw', 'draw', { disabled: working, style: 'minor' });
   const coding = question.kind === 'coding' && !working;
   if (coding && state.codeQuestion !== question) {
     state.codeQuestion = question;
@@ -84,7 +87,7 @@ function answerDock(working) {
   const options = hasChoices
     ? `<div class="quiz-options">${question.options.map((option, i) => `<label class="quiz-option ${state.answerChoice === String(i) ? 'selected' : ''}"><input type="radio" name="choice" value="${i}" ${state.answerChoice === String(i) ? 'checked' : ''} ${working ? 'disabled' : ''}><span class="markdown">${markdown(option)}</span></label>`).join('')}<label class="quiz-option unknown ${state.answerChoice === 'unknown' ? 'selected' : ''}"><input type="radio" name="choice" value="unknown" ${state.answerChoice === 'unknown' ? 'checked' : ''} ${working ? 'disabled' : ''}><span>I don't know</span></label></div>`
     : '';
-  return `<div class="session-dock question-dock-wrap"><div class="dock-inner">${sourceChips()}${dockSetup() ? `<div class="dock-actions">${dockSetup()}</div>` : ''}<form id="lesson-form" class="question-dock" data-drop-composer><section class="question-body"><div class="caps question-kind">${questionLabel(question.kind)}</div><div class="markdown question-prompt">${markdown(question.prompt)}</div>${options}${editor}</section><div class="confidence-row"><label class="caps" for="confidence">Confidence</label><input id="confidence" name="confidence" type="range" min="0" max="100" value="${state.confidence}" style="--confidence:${state.confidence}%" ${working ? 'disabled' : ''}><output id="confidence-value">${state.confidence}%</output></div><div class="thinking-wrap"><label class="caps" for="lesson-message">Your thinking</label><textarea id="lesson-message" name="message" aria-label="Your message" placeholder="${hasChoices ? 'Why this answer? Whatever comes to mind.' : 'Work through your answer. Whatever comes to mind.'}" rows="1" ${working ? 'disabled' : ''}>${e(state.draft)}</textarea><div class="thinking-footer"><span class="small muted">Enter submits · Shift+Enter newline</span><span class="spacer"></span>${button(trailingHints() ? 'One more hint step' : 'Give me a hint', 'hint-request', { style: 'minor', i: 'spark', disabled: working || trailingHints() >= 5, title: trailingHints() >= 5 ? 'That was the biggest hint step' : 'Get the smallest useful hint for this question' })}${attachControl()}${working ? button('Stop', 'stop', { i: 'stop', style: 'danger' }) : `<button class="button primary submit-answer" type="submit" ${!state.draft.trim() && !state.answerChoice && !(coding && state.solution.trim()) ? 'disabled' : ''}>Submit answer</button>`}</div></div></form>${footer}</div></div>`;
+  return `<div class="session-dock question-dock-wrap"><div class="dock-inner">${sourceChips()}${dockSetup() ? `<div class="dock-actions">${dockSetup()}</div>` : ''}<form id="lesson-form" class="question-dock" data-drop-composer><section class="question-body"><div class="caps question-kind">${questionLabel(question.kind)}</div><div class="markdown question-prompt">${markdown(question.prompt)}</div>${options}${editor}${pad}</section><div class="confidence-row"><label class="caps" for="confidence">Confidence</label><input id="confidence" name="confidence" type="range" min="0" max="100" value="${state.confidence}" style="--confidence:${state.confidence}%" ${working ? 'disabled' : ''}><output id="confidence-value">${state.confidence}%</output></div><div class="thinking-wrap"><label class="caps" for="lesson-message">Your thinking</label><textarea id="lesson-message" name="message" aria-label="Your message" placeholder="${hasChoices ? 'Why this answer? Whatever comes to mind.' : 'Work through your answer. Whatever comes to mind.'}" rows="1" ${working ? 'disabled' : ''}>${e(state.draft)}</textarea><div class="thinking-footer"><span class="small muted">Enter submits · Shift+Enter newline</span><span class="spacer"></span>${button(trailingHints() ? 'One more hint step' : 'Give me a hint', 'hint-request', { style: 'minor', i: 'spark', disabled: working || trailingHints() >= 5, title: trailingHints() >= 5 ? 'That was the biggest hint step' : 'Get the smallest useful hint for this question' })}${attachControl()}${working ? button('Stop', 'stop', { i: 'stop', style: 'danger' }) : `<button class="button primary submit-answer" type="submit" ${!state.draft.trim() && !state.answerChoice && !drawn && !(coding && state.solution.trim()) ? 'disabled' : ''}>Submit answer</button>`}</div></div></form>${footer}</div></div>`;
 }
 
 export function renderLesson() {
@@ -135,6 +138,7 @@ export async function turn(message, draftText = message, opts = {}) {
     return;
   }
   if (!message.trim()) return;
+  const drawing = state.drawing?.question === activeQuestion() ? state.drawing?.png : null;
   const controller = new AbortController();
   state.busy = { kind: 'session', controller };
   state.draft = '';
@@ -170,6 +174,7 @@ export async function turn(message, draftText = message, opts = {}) {
         message,
         materialIds: state.selectedMaterials,
         webSearch: state.webSearch,
+        ...(drawing ? { drawing } : {}),
         clientTurnId,
         ...(Number.isInteger(opts.confidence)
           ? { confidence: opts.confidence }
@@ -202,6 +207,7 @@ export async function turn(message, draftText = message, opts = {}) {
       if (res.project) applyProject(res.project);
       else await refreshProject();
     }
+    state.drawing = null;
     state.answerChoice = '';
     state.confidence = 50;
   } catch (err) {

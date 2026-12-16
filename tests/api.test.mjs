@@ -295,6 +295,8 @@ test('SSE streaming emits progressive reply deltas, handles clientTurnId idempot
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accel-sse-'));
   const storage = new Storage(dir);
   let chatCalls = 0;
+  const drawing = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  let receivedDrawing = false;
   let holdStream = null;
   const fake = http.createServer(async (req, res) => {
     if (req.url === '/v1/models') {
@@ -313,6 +315,7 @@ test('SSE streaming emits progressive reply deltas, handles clientTurnId idempot
       return;
     }
     chatCalls++;
+    if (JSON.stringify(last).includes(drawing)) receivedDrawing = true;
     if (last === 'hold stream') {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.write(
@@ -395,6 +398,7 @@ test('SSE streaming emits progressive reply deltas, handles clientTurnId idempot
       },
       body: JSON.stringify({
         message: 'Explain span',
+        drawing,
         clientTurnId: 'turn-1',
         materialIds: [],
       }),
@@ -412,6 +416,8 @@ test('SSE streaming emits progressive reply deltas, handles clientTurnId idempot
     .slice(5)
     .trim();
   const donePayload = JSON.parse(doneLine);
+  assert.equal(donePayload.session.messages[0].drawing, drawing);
+  assert.ok(receivedDrawing);
   assert.equal(donePayload.session.messages.length, 2);
   assert.equal(
     donePayload.session.messages[1].content,

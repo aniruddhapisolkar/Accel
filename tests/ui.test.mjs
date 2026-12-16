@@ -389,6 +389,9 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
     assert.match(renderLesson(), /print\(42\).*run-code/s);
     last.question = original;
   }
+  click('[data-action="draw"]');
+  assert.ok($('#pad'));
+  click('[data-action="close-dialog"]');
   assert.ok($('.katex'), 'math rendered');
   assert.equal(searches, 1);
   assert.equal($('.web-sources a').href, 'https://example.org/textbook');

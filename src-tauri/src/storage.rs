@@ -145,6 +145,8 @@ pub struct Citation {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMessage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing: Option<String>,
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_turn_id: Option<String>,
@@ -1066,6 +1068,22 @@ fn valid_message_search(message: &serde_json::Map<String, Value>) -> bool {
     })
 }
 
+pub fn drawing_data(value: &Value) -> AppResult<&str> {
+    let data = value
+        .as_str()
+        .and_then(|s| s.strip_prefix("data:image/png;base64,"))
+        .ok_or_else(|| AppError::bad_request("Invalid drawing."))?;
+    if !safe_base64(Some(data), 2097152)?.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err(AppError::bad_request("Invalid drawing."));
+    }
+    Ok(data)
+}
+
+#[test]
+fn reject_fake_png() {
+    assert!(drawing_data(&serde_json::json!("data:image/png;base64,ZmFrZQ==")).is_err());
+}
+
 fn validate_session(value: &Value, relative: &str) -> AppResult<()> {
     let Some(obj) = value.as_object() else {
         return Err(AppError::bad_request("Invalid learning session."));
@@ -1099,6 +1117,12 @@ fn validate_session(value: &Value, relative: &str) -> AppResult<()> {
         let Some(role) = m.get("role").and_then(Value::as_str) else {
             return Err(AppError::bad_request("Invalid learning session."));
         };
+        if let Some(value) = m.get("drawing") {
+            if role != "user" {
+                return Err(AppError::bad_request("Invalid drawing."));
+            }
+            drawing_data(value)?;
+        }
         if !m.get("id").and_then(Value::as_str).is_some_and(valid_id)
             || m.get("clientTurnId")
                 .is_some_and(|v| !v.as_str().is_some_and(valid_id))
@@ -2613,6 +2637,7 @@ mod tests {
 
         let mut session = a.new_session(Some(&lesson.id), Some("learn")).unwrap();
         session.messages.push(SessionMessage {
+            drawing: None,
             id: "message-one".into(),
             client_turn_id: None,
             role: "user".into(),
@@ -2862,6 +2887,7 @@ mod tests {
         let mut sess = p.new_session(Some(&lesson_id), Some("learn")).unwrap();
         sess.messages = vec![
             SessionMessage {
+                drawing: None,
                 id: "u1".into(),
                 client_turn_id: None,
                 role: "user".into(),
@@ -2875,6 +2901,7 @@ mod tests {
                 created_at: None,
             },
             SessionMessage {
+                drawing: None,
                 id: "a1".into(),
                 client_turn_id: None,
                 role: "assistant".into(),
@@ -2888,6 +2915,7 @@ mod tests {
                 created_at: None,
             },
             SessionMessage {
+                drawing: None,
                 id: "u2".into(),
                 client_turn_id: None,
                 role: "user".into(),
@@ -2901,6 +2929,7 @@ mod tests {
                 created_at: None,
             },
             SessionMessage {
+                drawing: None,
                 id: "a2".into(),
                 client_turn_id: None,
                 role: "assistant".into(),

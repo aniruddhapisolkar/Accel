@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   AppError,
+  drawingData,
   normalizeCurriculum,
   requiredText,
   validId,
@@ -1209,6 +1210,7 @@ export async function runTutor(
       return session;
     }
   }
+  const drawing = drawingData(data.drawing);
   const learnerConfidence =
     data.confidence === undefined
       ? null
@@ -1308,7 +1310,7 @@ export async function runTutor(
     {
       role: 'user',
       content: learnerMessage,
-      attachments: references.attachments,
+      attachments: drawing ? [...references.attachments, { name: 'drawing.png', mime: 'image/png', data: drawing }] : references.attachments,
     },
   ];
   const conversationId = JSON.stringify([project.id, 'lesson', session.id]);
@@ -1366,6 +1368,7 @@ export async function runTutor(
       id: userId,
       ...(clientTurnId ? { clientTurnId } : {}),
       role: 'user',
+      ...(drawing ? { drawing: data.drawing } : {}),
       content: learnerMessage,
       ...(learnerConfidence !== null
         ? { confidence: learnerConfidence }

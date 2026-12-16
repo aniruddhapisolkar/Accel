@@ -2174,13 +2174,20 @@ pub(crate) async fn run_tutor_inner(
     .join(" ");
 
     let prev_sent = session.sent_native_material_ids.as_deref().unwrap_or(&[]);
-    let (excerpts, attachments, next_sent_native, material_citations) = material_context(
+    let (excerpts, mut attachments, next_sent_native, material_citations) = material_context(
         project,
         &selected_ids,
         connection,
         &retrieval_query,
         prev_sent,
     )?;
+    if let Some(value) = data.get("drawing") {
+        attachments.push(Attachment {
+            mime: "image/png".into(),
+            name: "drawing.png".into(),
+            data: crate::storage::drawing_data(value)?.to_owned(),
+        });
+    }
     let graph = project.graph()?;
     let raw_curriculum = project.curriculum()?;
     let progress = project.progress()?;
@@ -2348,6 +2355,10 @@ pub(crate) async fn run_tutor_inner(
     let learner_text = learner_message.clone();
     let timestamp = now_iso();
     session.messages.push(SessionMessage {
+        drawing: data
+            .get("drawing")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         id: user_id.clone(),
         client_turn_id,
         role: "user".to_string(),
@@ -2361,6 +2372,7 @@ pub(crate) async fn run_tutor_inner(
         created_at: Some(timestamp.clone()),
     });
     session.messages.push(SessionMessage {
+        drawing: None,
         id: reply_id.clone(),
         client_turn_id: None,
         role: "assistant".to_string(),

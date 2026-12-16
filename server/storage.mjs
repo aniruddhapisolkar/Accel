@@ -485,6 +485,17 @@ function validMessageSearch(message) {
       }),
   );
 }
+export function drawingData(value) {
+  if (value === undefined) return;
+  const prefix = 'data:image/png;base64,';
+  if (typeof value !== 'string' || !value.startsWith(prefix))
+    throw new AppError('Invalid drawing.');
+  const data = value.slice(prefix.length);
+  if (!safeBase64(data, 2097152).subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')))
+    throw new AppError('Invalid drawing.');
+  return data;
+}
+
 function validateSession(value, relative) {
   if (
     !value ||
@@ -499,6 +510,7 @@ function validateSession(value, relative) {
       (m) =>
         !m ||
         !validId(m.id) ||
+        (m.drawing !== undefined && (m.role !== 'user' || !drawingData(m.drawing))) ||
         (m.clientTurnId !== undefined && !validId(m.clientTurnId)) ||
         !['user', 'assistant'].includes(m.role) ||
         (m.confidence !== undefined &&
@@ -677,6 +689,7 @@ function validatePlanner(value) {
     value.messages.some(
       (m) =>
         !m ||
+        (m.drawing !== undefined && (m.role !== 'user' || !drawingData(m.drawing))) ||
         (m.clientTurnId !== undefined && !validId(m.clientTurnId)) ||
         !['assistant', 'user'].includes(m.role) ||
         typeof m.content !== 'string' ||

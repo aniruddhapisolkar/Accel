@@ -568,7 +568,7 @@ document.addEventListener('submit', (event) => {
   if (event.target.id === 'lesson-form') {
     event.preventDefault();
     const draft = event.target.elements.message.value;
-    let message = draft;
+    let message = draft || (state.drawing?.question === activeQuestion() ? 'See my drawing.' : '');
     const q = activeQuestion();
     if (q?.kind === 'coding' && $('#solution')) {
       message = `My ${q.language} solution:\n${state.solution}\nConfidence: ${state.confidence}%\n${draft}`;
@@ -630,7 +630,7 @@ document.addEventListener('input', (event) => {
     state.draft = event.target.value;
     saveDraft('lesson', state.draft);
     const btn = $('#lesson-form button[type=submit]');
-    if (btn) btn.disabled = !state.draft.trim() && !state.answerChoice && !$('#solution')?.value.trim();
+    if (btn) btn.disabled = !state.draft.trim() && !state.answerChoice && !$('#solution')?.value.trim() && !$('.question-body .sketch');
   }
   if (event.target.closest('#planner-form') && event.target.name === 'message') {
     state.plannerDraft = event.target.value;
@@ -774,7 +774,7 @@ document.addEventListener('change', async (event) => {
         row.classList.toggle('selected', $('input', row).checked),
       );
       const btn = $('#lesson-form button[type=submit]');
-      if (btn) btn.disabled = !state.draft.trim() && !state.answerChoice && !$('#solution')?.value.trim();
+      if (btn) btn.disabled = !state.draft.trim() && !state.answerChoice && !$('#solution')?.value.trim() && !$('.question-body .sketch');
     }
     if (event.target.id === 'session-select' && event.target.value) {
       if (!canNavigate()) {
@@ -1155,6 +1155,13 @@ document.addEventListener('click', async (event) => {
         );
         break;
       }
+      case 'draw':
+        openPad();
+        break;
+      case 'remove-drawing':
+        state.drawing = null;
+        render();
+        break;
       case 'run-code': {
         const q = activeQuestion();
         if (state.busy || q?.kind !== 'coding' || !window.confirm('Run this code and its tests with full local permissions? Only run code you trust.')) break;
@@ -1439,3 +1446,62 @@ async function boot() {
   }
 }
 boot();
+
+function openPad() {
+  const question = activeQuestion();
+  showDialog('Show your work', `<canvas id="pad" aria-label="Drawing pad"></canvas>`,
+    ['Pen', 'Eraser', 'Undo', 'Clear', 'Insert'].map(name =>
+      `<button type="button" class="button" id="pad-${name}">${name}</button>`).join(''), true);
+  const canvas = $('#pad');
+  const scale = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.min(1600, Math.round((canvas.clientWidth || 640) * scale));
+  canvas.height = Math.round(canvas.width * 0.55);
+  let erasing = false, pointer = null;
+  const history = [];
+  const save = ctx => {
+    if (history.length >= 20) history.shift();
+    history.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
+  };
+  const point = event => {
+    const rect = canvas.getBoundingClientRect();
+    return [(event.clientX - rect.left) * canvas.width / rect.width,
+      (event.clientY - rect.top) * canvas.height / rect.height];
+  };
+  canvas.onpointerdown = event => {
+    if (pointer !== null) return;
+    const ctx = canvas.getContext('2d');
+    save(ctx);
+    pointer = event.pointerId;
+    canvas.setPointerCapture(pointer);
+    ctx.globalCompositeOperation = erasing ? 'destination-out' : 'source-over';
+    ctx.lineWidth = (erasing ? 18 : 2) * scale;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(...point(event));
+    canvas.onpointermove(event);
+  };
+  canvas.onpointermove = event => {
+    if (event.pointerId !== pointer) return;
+    const ctx = canvas.getContext('2d');
+    ctx.lineTo(...point(event));
+    ctx.stroke();
+  };
+  canvas.onlostpointercapture = () => { pointer = null; };
+  $('#pad-Pen').onclick = () => { erasing = false; };
+  $('#pad-Eraser').onclick = () => { erasing = true; };
+  $('#pad-Undo').onclick = () => {
+    if (history.length) canvas.getContext('2d').putImageData(history.pop(), 0, 0);
+  };
+  $('#pad-Clear').onclick = () => {
+    const ctx = canvas.getContext('2d');
+    save(ctx);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  };
+  $('#pad-Insert').onclick = () => {
+    const png = canvas.toDataURL('image/png');
+    if (png.length > 2796226) return toast('Drawing exceeds 2 MB.', true);
+    state.drawing = { question, png };
+    closeDialog();
+    render();
+  };
+}
