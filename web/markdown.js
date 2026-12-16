@@ -156,6 +156,38 @@ export function markdown(raw, sources = [], { inline = false } = {}) {
       code.parentElement.before(block);
     }
   }
+  for (const code of template.content.querySelectorAll('pre > code.language-demo, pre > code.language-svg')) {
+    const source = code.textContent;
+    if (source.length > 60000) continue;
+    const block = document.createElement('div');
+    if (code.classList.contains('language-demo')) {
+      const frame = document.createElement('iframe');
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.setAttribute('referrerpolicy', 'no-referrer');
+      frame.setAttribute('loading', 'lazy');
+      frame.title = 'Interactive demonstration';
+      frame.src = '/demo.html#' + encodeURIComponent(source.toWellFormed());
+      block.className = 'demo-block';
+      block.append(frame.title, frame);
+    } else {
+      const clean = DOMPurify.sanitize(source, {
+        USE_PROFILES: { svg: true },
+        FORBID_TAGS: ['script', 'style', 'foreignObject', 'a', 'image', 'use', 'animate', 'set'],
+        FORBID_ATTR: ['style', 'href', 'xlink:href', 'id', 'name'],
+        RETURN_DOM_FRAGMENT: true,
+      });
+      const svg = clean.querySelector('svg');
+      if (!svg) continue;
+      for (const element of [svg, ...svg.querySelectorAll('*')]) {
+        for (const attr of [...element.attributes]) {
+          if (/url|\\/i.test(attr.value)) element.removeAttribute(attr.name);
+        }
+      }
+      block.className = 'svg-visual';
+      block.append(svg);
+    }
+    code.parentElement.replaceWith(block);
+  }
   const result = template.innerHTML;
   if (renderCache.size >= RENDER_CACHE_MAX) {
     renderCache.delete(renderCache.keys().next().value);

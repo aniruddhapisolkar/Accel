@@ -247,8 +247,13 @@ async fn security_middleware(req: Request, next: Next) -> Response {
         }
     }
 
+    let demo = req.uri().path() == "/demo.html";
     let mut res = next.run(req).await;
     apply_security_headers(res.headers_mut());
+    if demo {
+        res.headers_mut().remove(header::X_FRAME_OPTIONS);
+        res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"));
+    }
     res
 }
 
@@ -477,6 +482,10 @@ fn static_asset(path: &str) -> Option<(&'static [u8], &'static str)> {
         "/dialogs.js" => Some((DIALOGS_JS, "text/javascript; charset=utf-8")),
         "/curriculum.js" => Some((CURRICULUM_JS, "text/javascript; charset=utf-8")),
         "/lesson.js" => Some((LESSON_JS, "text/javascript; charset=utf-8")),
+        "/demo.html" => Some((
+            include_bytes!("../../web/demo.html"),
+            "text/html; charset=utf-8",
+        )),
         "/graph.js" => Some((GRAPH_JS, "text/javascript; charset=utf-8")),
         "/styles.css" => Some((STYLES_CSS, "text/css; charset=utf-8")),
         "/workspace.css" => Some((WORKSPACE_CSS, "text/css; charset=utf-8")),

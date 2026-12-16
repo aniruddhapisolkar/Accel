@@ -26,6 +26,7 @@ const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const MAX_BODY = 32 * 1024 * 1024,
   MAX_IMPORT = 140 * 1024 * 1024;
 const assets = new Map([
+  ['/demo.html', ['web/demo.html', 'text/html; charset=utf-8']],
   ['/', ['web/index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['web/app.js', 'text/javascript; charset=utf-8']],
   ['/state.js', ['web/state.js', 'text/javascript; charset=utf-8']],
@@ -237,6 +238,10 @@ export function createApp({ storage = new Storage() } = {}) {
       if (!url.pathname.startsWith('/api/')) {
         if (method !== 'GET' && method !== 'HEAD')
           throw new AppError('Not found.', 404);
+        if (url.pathname === '/demo.html') {
+          res.removeHeader('x-frame-options');
+          res.setHeader('content-security-policy', "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'");
+        }
         return streamAsset(url.pathname, res, method === 'HEAD');
       }
       let parts;

@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Interactive demonstration</title>
+<script>
+  if (window.parent !== window && location.hash.length <= 300001) {
+    document.write(decodeURIComponent(location.hash.slice(1)));
+  }
+</script>

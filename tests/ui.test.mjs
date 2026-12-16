@@ -281,6 +281,12 @@ test('browser workflow: simplified navigation, curriculum + AI planner, lesson c
   const { markdown } = await import(pathToFileURL(path.join(tmpWeb, 'markdown.js')).href);
   assert.match(markdown('```mermaid\ngraph TD; A-->B\n```'), /diagram-block.*?<svg/s);
   assert.match(markdown('```mermaid\nbogus\n```'), /diagram-error.*bogus/s);
+  const demo = markdown('```demo\n<script>alert(1)</script>\n```');
+  assert.match(demo, /sandbox="allow-scripts"/);
+  assert.doesNotMatch(demo, /allow-same-origin|<script>/);
+  const visual = markdown('```svg\n<svg onload="bad()"><script>bad()</script><circle r="5"/></svg>\n```');
+  assert.match(visual, /svg-visual.*circle/s);
+  assert.doesNotMatch(visual, /bad\(|onload|script/);
   await import(pathToFileURL(path.join(tmpWeb, 'app.js')).href);
   t.after(() => fs.rmSync(tmpWeb, { recursive: true, force: true }));
   await wait(() => heading('Knowledge map'), 'graph home');
